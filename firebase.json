@@ -1,4 +1,14 @@
 {
+    "hosting": {
+        "public": "firebase-redirect",
+        "redirects": [
+            {
+                "source": "/**",
+                "destination": "https://vpp-app.vercel.app/",
+                "type": 301
+            }
+        ]
+    },
     "firestore": {
         "rules": "firestore.rules",
         "indexes": "firestore.indexes.json"
