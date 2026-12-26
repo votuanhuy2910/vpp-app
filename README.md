@@ -27,3 +27,6 @@ Luật trong `firestore.rules` chặn mọi truy cập trực tiếp từ trình
 
 ## Chạy trên máy
 `npx vercel dev` chạy cả giao diện và `api/`, cần `FIREBASE_SERVICE_ACCOUNT` trong file `.env` và Node 22 trở lên. `npm start` chỉ chạy giao diện.
+
+## Địa chỉ cũ
+`https://ueh-vpp-app.web.app` và `https://ueh-vpp-app.firebaseapp.com` chỉ chuyển hướng sang Vercel (cấu hình ở `firebase.json`). Cập nhật bằng `npx firebase-tools deploy --only hosting`.
