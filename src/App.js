@@ -1,138 +1,199 @@
-import { useState, useEffect, useRef } from "react";
-import { initializeApp } from "firebase/app";
-import { getFirestore, doc, getDoc, setDoc } from "firebase/firestore";
+import { useState, useEffect, useRef, useCallback } from "react";
 
-/* ─── FIREBASE SETUP ─────────────────────────────────────────────────────── */
-const firebaseConfig = {
-    apiKey: "AIzaSyBzUXbdQ1UJlqEfcALlpTIRtfbLAlwxwMk",
-    authDomain: "ueh-vpp-app.firebaseapp.com",
-    projectId: "ueh-vpp-app",
-    storageBucket: "ueh-vpp-app.firebasestorage.app",
-    messagingSenderId: "293367782598",
-    appId: "1:293367782598:web:c0c448e5741e92c1ca8bc7",
-    measurementId: "G-ZV2NMX7VFH",
+/* ─── ROLE HELPERS ───────────────────────────────────────────────────────── */
+// Quyền lấy từ UEH Admin Hub: admin (Quản trị), edit (Được sửa), view (Chỉ xem).
+// Ở đây chỉ để ẩn hiện nút; máy chủ (api/store.js) mới là nơi quyết định.
+const canEdit = (u) => u?.role === "admin" || u?.role === "edit";
+const can = {
+    manageProducts: canEdit, // thêm / sửa sản phẩm
+    deleteProduct: (u) => u?.role === "admin",
+    deleteReceipt: (u) => u?.role === "admin",
+    createReceipt: canEdit,
+    adjustStock: canEdit,
 };
-const firebaseApp = initializeApp(firebaseConfig);
-const db = getFirestore(firebaseApp);
 
-/* ─── ACCOUNTS (static, có thể mở rộng sang Firestore) ──────────────────── */
-const ACCOUNTS = [
-    {
-        username: "admin",
-        password: "admin123",
-        role: "admin",
-        name: "Quản trị viên",
-    },
-    {
-        username: "thaonp",
-        password: "thaonp",
-        role: "admin",
-        name: "Nguyễn Phương Thảo",
-    },
-    {
-        username: "huyvt",
-        password: "huyvt",
-        role: "admin",
-        name: "Võ Tuấn Huy",
-    },
-    {
-        username: "trinhvt",
-        password: "trinhvt",
-        role: "admin",
-        name: "Vũ Thiên Trinh",
-    },
-];
-
-/* ─── GLOBAL STYLES ─────────────────────────────────────────────────────── */
+/* ─── GLOBAL STYLES (Glassmorphism) ──────────────────────────────────────── */
 const G = `
   @import url('https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300&family=Sora:wght@300;400;500;600;700&display=swap');
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
     --mono: 'DM Mono', monospace;
     --sans: 'Sora', sans-serif;
-    --sidebar-w: 210px;
+    --sidebar-w: 220px;
+    --radius: 16px;
+    --glass-blur: 18px;
   }
+
+  /* ── LIGHT MODE ── */
   body.light {
-    --bg:      #f6f8fb;
-    --surface: #ffffff;
-    --border:  #e5e7eb;
-    --border2: #d1d5db;
-    --text:    #111827;
-    --muted:   #6b7280;
-    --accent:  #2563eb;
-    --danger:  #dc2626;
-    --success: #16a34a;
-    --warn:    #d97706;
-    --bg-alt:  #f6f4e8;
+    --bg-grad-a:   #dce8ff;
+    --bg-grad-b:   #f0e9ff;
+    --bg-grad-c:   #e8f8f1;
+    --glass-bg:    rgba(255,255,255,0.70);
+    --glass-border:rgba(255,255,255,0.80);
+    --glass-shadow:rgba(100,120,180,0.12);
+    --surface:     rgba(255,255,255,0.75);
+    --surface2:    rgba(245,248,255,0.80);
+    --border:      rgba(200,210,240,0.50);
+    --border2:     rgba(170,185,230,0.70);
+    --text:        #1a1f36;
+    --muted:       #6b7280;
+    --accent:      #3b6ef8;
+    --accent-glow: rgba(59,110,248,0.25);
+    --danger:      #e02d2d;
+    --danger-glow: rgba(224,45,45,0.20);
+    --success:     #10a861;
+    --success-glow:rgba(16,168,97,0.20);
+    --warn:        #d97706;
+    --warn-glow:   rgba(217,119,6,0.20);
+    --sidebar-bg:  rgba(255,255,255,0.65);
+    --nav-active-bg: rgba(59,110,248,0.12);
+    --scrollbar:   rgba(170,185,230,0.5);
   }
+
+  /* ── DARK MODE ── */
   body.dark {
-    --bg:      #0d0e11;
-    --surface: #13141a;
-    --border:  #1e2028;
-    --border2: #2a2c38;
-    --text:    #e8eaf2;
-    --muted:   #5a5f7a;
-    --accent:  #4f8ef7;
-    --danger:  #e05555;
-    --success: #3ecf8e;
-    --warn:    #f0a44a;
-    --bg-alt:  #0d2244;
+    --bg-grad-a:   #090c1a;
+    --bg-grad-b:   #0d0a1f;
+    --bg-grad-c:   #080f14;
+    --glass-bg:    rgba(18,22,40,0.70);
+    --glass-border:rgba(60,80,140,0.30);
+    --glass-shadow:rgba(0,0,0,0.40);
+    --surface:     rgba(22,26,50,0.80);
+    --surface2:    rgba(16,20,40,0.90);
+    --border:      rgba(50,65,120,0.35);
+    --border2:     rgba(70,90,160,0.50);
+    --text:        #e2e8ff;
+    --muted:       #6475a8;
+    --accent:      #5b8fff;
+    --accent-glow: rgba(91,143,255,0.30);
+    --danger:      #f05656;
+    --danger-glow: rgba(240,86,86,0.25);
+    --success:     #34d990;
+    --success-glow:rgba(52,217,144,0.25);
+    --warn:        #f5a430;
+    --warn-glow:   rgba(245,164,48,0.25);
+    --sidebar-bg:  rgba(12,15,30,0.80);
+    --nav-active-bg: rgba(91,143,255,0.15);
+    --scrollbar:   rgba(70,90,160,0.4);
   }
-  body { 
-    background: var(--bg); 
-    color: var(--text); 
-    font-family: var(--sans); 
-    transition: background 0.2s, color 0.2s;
+
+  body {
+    background: linear-gradient(135deg, var(--bg-grad-a) 0%, var(--bg-grad-b) 50%, var(--bg-grad-c) 100%);
+    background-attachment: fixed;
+    color: var(--text);
+    font-family: var(--sans);
+    transition: background 0.3s, color 0.3s;
+    min-height: 100vh;
   }
+
+  /* Animated background orbs */
+  body::before {
+    content: '';
+    position: fixed;
+    width: 600px; height: 600px;
+    background: radial-gradient(circle, var(--accent-glow) 0%, transparent 70%);
+    top: -200px; left: -200px;
+    pointer-events: none;
+    z-index: 0;
+    animation: orb1 20s ease-in-out infinite alternate;
+  }
+  body::after {
+    content: '';
+    position: fixed;
+    width: 500px; height: 500px;
+    background: radial-gradient(circle, var(--success-glow) 0%, transparent 70%);
+    bottom: -150px; right: -100px;
+    pointer-events: none;
+    z-index: 0;
+    animation: orb2 18s ease-in-out infinite alternate;
+  }
+  @keyframes orb1 { from { transform: translate(0,0) scale(1); } to { transform: translate(80px,60px) scale(1.15); } }
+  @keyframes orb2 { from { transform: translate(0,0) scale(1); } to { transform: translate(-60px,-80px) scale(1.2); } }
+
+  /* Glass mixin classes */
+  .glass {
+    background: var(--glass-bg);
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    border: 1px solid var(--glass-border);
+    box-shadow: 0 8px 32px var(--glass-shadow), inset 0 1px 0 rgba(255,255,255,0.15);
+  }
+  .glass-surface {
+    background: var(--surface);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    box-shadow: 0 4px 20px var(--glass-shadow);
+  }
+
   input, select, textarea {
     font-family: var(--sans);
-    background: var(--surface);
+    background: var(--surface2);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     color: var(--text);
     border: 1px solid var(--border2);
-    border-radius: 6px;
+    border-radius: 10px;
     font-size: 13px;
     outline: none;
-    transition: border-color .15s;
+    transition: border-color .2s, box-shadow .2s;
   }
-  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  input:focus, select:focus, textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-glow);
+  }
   select option { background: var(--surface); color: var(--text); }
-  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 4px; }
-  @keyframes fadeUp { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
-  @keyframes fadeIn { from { opacity:0; } to { opacity:1; } }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @keyframes slideIn { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+  ::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 5px; }
 
-  /* ── RESPONSIVE ── */
+  @keyframes fadeUp  { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:translateY(0); } }
+  @keyframes fadeIn  { from { opacity:0; } to { opacity:1; } }
+  @keyframes spin    { to { transform: rotate(360deg); } }
+  @keyframes slideIn { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+  @keyframes shimmer { 0%,100% { opacity:.5; } 50% { opacity:1; } }
+
+  /* ── SIDEBAR ── */
   .sidebar {
     width: var(--sidebar-w);
     flex-shrink: 0;
-    background: var(--surface);
+    background: var(--sidebar-bg);
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    padding: 20px 12px;
-    transition: transform 0.25s ease;
-    z-index: 100;
+    padding: 20px 14px;
+    transition: transform 0.28s cubic-bezier(.4,0,.2,1);
+    /* z-index chỉ cần thiết trên mobile — đặt qua @media */
   }
-  .main-content {
-    flex: 1;
-    overflow: auto;
-    padding: 28px 32px;
+  .sidebar::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(255,255,255,0.04) 0%, transparent 100%);
+    pointer-events: none;
   }
+  .main-content { flex: 1; overflow: auto; padding: 28px 32px; position: relative; z-index: 1; }
+  /* Overlay nằm trên main (z:300) nhưng dưới sidebar (z:400) */
   .mobile-overlay {
     display: none;
-    position: fixed;
-    inset: 0;
-    background: rgba(0,0,0,.5);
-    z-index: 99;
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,.55);
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+    z-index: 300;
+    cursor: pointer;
+    animation: fadeIn .2s ease;
   }
   .hamburger {
     display: none;
-    background: none;
+    background: var(--glass-bg);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     border: 1px solid var(--border2);
-    border-radius: 6px;
+    border-radius: 8px;
     color: var(--text);
     cursor: pointer;
     padding: 6px 10px;
@@ -142,232 +203,93 @@ const G = `
   }
 
   @media (max-width: 768px) {
+    /* Desktop sidebar không fixed — mobile mới fixed + ẩn bên trái */
     .sidebar {
-      position: fixed;
-      top: 0; left: 0; bottom: 0;
-      transform: translateX(-100%);
-      z-index: 200;
+      position: fixed; top: 0; left: 0; bottom: 0;
+      transform: translateX(-110%);   /* ẩn hẳn, tránh flash */
+      z-index: 400;                    /* trên overlay */
+      transition: transform 0.28s cubic-bezier(.4,0,.2,1);
+      box-shadow: none;
     }
     .sidebar.open {
       transform: translateX(0);
-      animation: slideIn 0.25s ease;
+      box-shadow: 8px 0 40px rgba(0,0,0,.35);
     }
-    .mobile-overlay.open {
-        display: block;
-    }
-    .hamburger {
-        display: flex;
-    }
-    .main-content {
-        padding: 16px;
-    }
-    .top-bar {
-        padding: 12px 16px !important;
-    }
-    .stat-grid {
-        grid-template-columns: 1fr 1fr !important;
-        gap: 8px !important;
-    }
-    .receipt-grid {
-        grid-template-columns: 1fr !important;
-    }
-    .hide-mobile {
-        display: none !important;
-    }
-    .table-scroll {
-        overflow-x: auto;
-    }
-    .mobile-stack {
-        flex-direction: column !important;
-        align-items: stretch !important;
-    }
-    .mobile-stack > * {
-        width: 100% !important;
-    }
-    .chart-row {
-        flex-direction: column !important;
-    }
-    .chart-box {
-        width: 100% !important;
-    }
+    .mobile-overlay.open { display: block; }
+    .hamburger { display: flex; }
+    .main-content { padding: 16px; }
+    .top-bar { padding: 12px 16px !important; }
+    .stat-grid { grid-template-columns: 1fr 1fr !important; gap: 8px !important; }
+    .receipt-grid { grid-template-columns: 1fr !important; }
+    .hide-mobile { display: none !important; }
+    .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .mobile-stack { flex-direction: column !important; align-items: stretch !important; }
+    .mobile-stack > * { width: 100% !important; }
+    .chart-row { flex-direction: column !important; }
+    .chart-box { width: 100% !important; }
   }
-
   @media (min-width: 769px) and (max-width: 1024px) {
     .main-content { padding: 20px 22px; }
     .stat-grid { grid-template-columns: repeat(2, 1fr) !important; }
   }
 
-  /* Bar chart */
-  .bar-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .bar-row {
-    display: flex;
-    align-items: center;
-    gap: 10px; font-size: 12px;
-  }
-  .bar-label {
-    width: 130px;
-    flex-shrink: 0;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-family: var(--mono);
-    font-size: 11px;
-  }
-  .bar-track {
-    flex: 1;
-    height: 14px;
-    background: var(--border);
-    border-radius: 7px;
-    overflow: hidden;
-  }
-  .bar-fill {
-    height: 100%;
-    border-radius: 7px;
-    transition: width 0.6s ease;
-  }
-  .bar-val {
-    width: 48px;
-    text-align: right;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--muted);
-   }
+  /* ── BAR CHART ── */
+  .bar-wrap { display: flex; flex-direction: column; gap: 8px; }
+  .bar-row  { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+  .bar-label { width: 130px; flex-shrink: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 11px; }
+  .bar-track { flex: 1; height: 14px; background: var(--border); border-radius: 7px; overflow: hidden; }
+  .bar-fill  { height: 100%; border-radius: 7px; transition: width 0.6s ease; }
+  .bar-val   { width: 48px; text-align: right; font-family: var(--mono); font-size: 11px; color: var(--muted); }
 
-  /* Donut */
-  .donut-legend {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: 12px;
-  }
-  .legend-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-  }
-  .legend-dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
+  /* ── DONUT ── */
+  .donut-legend { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .legend-item  { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .legend-dot   { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
 
-  /* Login */
-  .login-wrap {
-    min-height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-  }
+  /* ── LOGIN ── */
+  .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; position: relative; z-index: 1; }
   .login-card {
-    background: var(--surface);
-    border: 1px solid var(--border2);
-    border-radius: 16px;
-    padding: 40px 36px; width: 100%;
-    max-width: 380px;
-    box-shadow: 0 20px 60px rgba(0,0,0,.15);
-    animation: fadeUp .3s ease;
+    background: var(--glass-bg);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid var(--glass-border);
+    box-shadow: 0 32px 80px var(--glass-shadow), inset 0 1px 0 rgba(255,255,255,0.20);
+    border-radius: 24px;
+    padding: 44px 40px;
+    width: 100%;
+    max-width: 400px;
+    animation: fadeUp .35s ease;
   }
+
+  /* ── ROLE BADGE ── */
+  .role-admin     { background: rgba(217,119,6,0.15); color: var(--warn); border: 1px solid rgba(217,119,6,0.30); }
+  .role-view      { background: rgba(128,128,128,0.15); color: var(--muted); border: 1px solid var(--border2); }
+  .role-edit      { background: rgba(59,110,248,0.15); color: var(--accent); border: 1px solid rgba(59,110,248,0.30); }
+  .role-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 20px;
+    font-size: 10px; font-weight: 700;
+    font-family: var(--mono); letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+
+  /* ── LOCK OVERLAY ── */
+  .locked-feature {
+    opacity: 0.45;
+    pointer-events: none;
+    cursor: not-allowed;
+    filter: grayscale(0.3);
+    position: relative;
+  }
+  .access-denied {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; padding: 60px 20px; text-align: center;
+    color: var(--muted); font-size: 13px;
+  }
+  .access-denied-icon { font-size: 40px; margin-bottom: 6px; animation: shimmer 2s ease-in-out infinite; }
 `;
 
-/* ─── SEED DATA ──────────────────────────────────────────────────────────── */
-const INIT_PRODUCTS = [
-    {
-        id: 1,
-        name: "Brochure chính thức 2026",
-        unit: "Tờ",
-        cat: "Giấy",
-        stock: 0,
-        min: 700,
-        price: 25000,
-    },
-    {
-        id: 2,
-        name: "Brochure vắn tắt 2026",
-        unit: "Tờ",
-        cat: "Giấy",
-        stock: 1485,
-        min: 350,
-        price: 0,
-    },
-    {
-        id: 3,
-        name: "Brochure 2025",
-        unit: "Tờ",
-        cat: "Giấy",
-        stock: 2390,
-        min: 350,
-        price: 5040,
-    },
-    {
-        id: 4,
-        name: "Ticket2026",
-        unit: "Tờ",
-        cat: "Giấy",
-        stock: 0,
-        min: 500,
-        price: 1856,
-    },
-    {
-        id: 5,
-        name: "Ticket2025",
-        unit: "Tờ",
-        cat: "Giấy",
-        stock: 1575,
-        min: 500,
-        price: 4305,
-    },
-];
-const INIT_RECEIPTS = [
-    {
-        id: "PGN-001",
-        date: "2025-01-15",
-        type: "xuat",
-        sender: "Nguyễn Văn An",
-        receiver: "Trần Thị Bích",
-        from: "Kho Vật Tư – P. Hành Chính",
-        to: "P. Tuyển Sinh – Tầng 3",
-        items: [
-            { pid: 1, name: "Bút bi xanh Thiên Long", unit: "Cây", qty: 20 },
-            { pid: 2, name: "Giấy A4 IK Yellow 500 tờ", unit: "Ram", qty: 5 },
-        ],
-        note: "Cấp phát đợt tuyển sinh HK2",
-    },
-    {
-        id: "PGN-002",
-        date: "2025-02-10",
-        type: "nhap",
-        sender: "Công ty VPP Minh Anh",
-        receiver: "Nguyễn Văn An",
-        from: "Nhà cung cấp",
-        to: "Kho Vật Tư – P. Hành Chính",
-        items: [
-            { pid: 3, name: "Ghim dập 26/6", unit: "Hộp", qty: 10 },
-            { pid: 4, name: "Bút highlight vàng", unit: "Cây", qty: 30 },
-        ],
-        note: "Nhập hàng quý 1",
-    },
-    {
-        id: "PGN-003",
-        date: "2025-03-05",
-        type: "xuat",
-        sender: "Trần Thị Bích",
-        receiver: "Lê Văn Cường",
-        from: "Kho Vật Tư – P. Hành Chính",
-        to: "P. Đào tạo – Tầng 5",
-        items: [
-            { pid: 1, name: "Bút bi xanh Thiên Long", unit: "Cây", qty: 50 },
-        ],
-        note: "",
-    },
-];
+/* ─── DANH MỤC ───────────────────────────────────────────────────────────── */
 const CATS = [
     "Tất cả",
     "Bút",
@@ -390,53 +312,61 @@ const fmtDate = (d) => {
     const [y, m, dd] = d.split("-");
     return `${dd}/${m}/${y}`;
 };
-const padId = (n) => `PGN-${String(n).padStart(3, "0")}`;
 
-function useFirestore(key, init) {
-    const [val, setVal] = useState(init);
-    const [loaded, setLoaded] = useState(false);
-    useEffect(() => {
-        const ref = doc(db, "vpp_store", key);
-        getDoc(ref)
-            .then((snap) => {
-                if (snap.exists()) {
-                    const data = snap.data();
-                    setVal(data.value ?? init);
-                }
-            })
-            .catch((e) => console.error("Firebase read error:", e))
-            .finally(() => setLoaded(true));
-    }, [key]);
-    const setter = (fn) =>
-        setVal((prev) => {
-            const next = typeof fn === "function" ? fn(prev) : fn;
-            const ref = doc(db, "vpp_store", key);
-            setDoc(ref, { value: next }).catch((e) =>
-                console.error("Firebase write error:", e),
-            );
-            return next;
+/* ─── MÁY CHỦ ────────────────────────────────────────────────────────────── */
+async function api(path, method = "GET", body) {
+    let res, data;
+    try {
+        res = await fetch(path, {
+            method,
+            headers: body && { "Content-Type": "application/json" },
+            body: body && JSON.stringify(body),
         });
-    return [val, setter, loaded];
+        data = await res.json();
+    } catch {
+        throw new Error("Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.");
+    }
+    if (!res.ok)
+        throw Object.assign(new Error(data.error || "Máy chủ đang lỗi. Hãy thử lại sau."), { status: res.status });
+    return data;
 }
 
 /* ─── UI ATOMS ───────────────────────────────────────────────────────────── */
 function Btn({ children, v = "primary", style: st, ...p }) {
     const map = {
-        primary: { background: "var(--accent)", color: "#fff", border: "none" },
+        primary: {
+            background: "var(--accent)",
+            color: "#fff",
+            border: "none",
+            boxShadow: "0 4px 14px var(--accent-glow)",
+        },
         ghost: {
-            background: "transparent",
+            background: "rgba(255,255,255,0.08)",
+            backdropFilter: "blur(8px)",
             color: "var(--muted)",
             border: "1px solid var(--border2)",
         },
-        danger: { background: "var(--danger)", color: "#fff", border: "none" },
+        danger: {
+            background: "var(--danger)",
+            color: "#fff",
+            border: "none",
+            boxShadow: "0 4px 14px var(--danger-glow)",
+        },
         success: {
             background: "var(--success)",
-            color: "#0b2b1e",
+            color: "#fff",
             border: "none",
+            boxShadow: "0 4px 14px var(--success-glow)",
         },
-        warn: { background: "var(--warn)", color: "#1a0d00", border: "none" },
+        warn: {
+            background: "var(--warn)",
+            color: "#fff",
+            border: "none",
+            boxShadow: "0 4px 14px var(--warn-glow)",
+        },
         subtle: {
             background: "var(--surface)",
+            backdropFilter: "blur(8px)",
             color: "var(--text)",
             border: "1px solid var(--border2)",
         },
@@ -447,7 +377,7 @@ function Btn({ children, v = "primary", style: st, ...p }) {
             style={{
                 ...map[v],
                 padding: "7px 16px",
-                borderRadius: 6,
+                borderRadius: 10,
                 fontSize: 12,
                 fontWeight: 600,
                 cursor: "pointer",
@@ -455,11 +385,17 @@ function Btn({ children, v = "primary", style: st, ...p }) {
                 alignItems: "center",
                 gap: 5,
                 fontFamily: "var(--sans)",
-                transition: "opacity .12s",
+                transition: "opacity .12s, transform .12s",
                 ...st,
             }}
-            onMouseEnter={(e) => (e.currentTarget.style.opacity = ".8")}
-            onMouseLeave={(e) => (e.currentTarget.style.opacity = "1")}
+            onMouseEnter={(e) => {
+                e.currentTarget.style.opacity = ".85";
+                e.currentTarget.style.transform = "translateY(-1px)";
+            }}
+            onMouseLeave={(e) => {
+                e.currentTarget.style.opacity = "1";
+                e.currentTarget.style.transform = "translateY(0)";
+            }}
         >
             {children}
         </button>
@@ -468,10 +404,10 @@ function Btn({ children, v = "primary", style: st, ...p }) {
 
 function Pill({ c = "accent", children }) {
     const cols = {
-        accent: "#4f8ef7",
-        danger: "#e05555",
-        success: "#3ecf8e",
-        warn: "#f0a44a",
+        accent: "#5b8fff",
+        danger: "#f05656",
+        success: "#34d990",
+        warn: "#f5a430",
     };
     return (
         <span
@@ -479,7 +415,7 @@ function Pill({ c = "accent", children }) {
                 background: (cols[c] || "#aaa") + "18",
                 color: cols[c] || "#aaa",
                 border: `1px solid ${cols[c] || "#aaa"}33`,
-                borderRadius: 4,
+                borderRadius: 6,
                 padding: "2px 9px",
                 fontSize: 11,
                 fontWeight: 600,
@@ -541,9 +477,10 @@ function ErrBox({ msg }) {
                 fontSize: 12,
                 marginBottom: 10,
                 padding: "8px 12px",
-                background: "rgba(224,85,85,.1)",
-                borderRadius: 6,
-                border: "1px solid rgba(224,85,85,.2)",
+                background: "rgba(224,45,45,.10)",
+                borderRadius: 8,
+                border: "1px solid rgba(224,45,45,.20)",
+                backdropFilter: "blur(6px)",
             }}
         >
             ⚠ {msg}
@@ -578,17 +515,23 @@ function THead({ cols }) {
     );
 }
 
-function StatCard({ icon, label, value, color = "#4f8ef7" }) {
+function StatCard({ icon, label, value, color = "var(--accent)" }) {
     return (
         <div
+            className="glass"
             style={{
-                background: "var(--surface)",
-                border: "1px solid var(--border)",
-                borderRadius: 10,
-                padding: "18px 20px",
+                borderRadius: 16,
+                padding: "20px 22px",
+                transition: "transform .2s",
             }}
+            onMouseEnter={(e) =>
+                (e.currentTarget.style.transform = "translateY(-3px)")
+            }
+            onMouseLeave={(e) =>
+                (e.currentTarget.style.transform = "translateY(0)")
+            }
         >
-            <div style={{ fontSize: 18, marginBottom: 10 }}>{icon}</div>
+            <div style={{ fontSize: 20, marginBottom: 10 }}>{icon}</div>
             <div
                 style={{
                     fontSize: 26,
@@ -610,6 +553,43 @@ function StatCard({ icon, label, value, color = "#4f8ef7" }) {
             >
                 {label}
             </div>
+        </div>
+    );
+}
+
+/* ─── ROLE BADGE COMPONENT ───────────────────────────────────────────────── */
+const ROLES = {
+    admin: ["👑", "Quản trị"],
+    edit: ["✏️", "Được sửa"],
+    view: ["👁", "Chỉ xem"],
+};
+function RoleBadge({ role }) {
+    const [icon, label] = ROLES[role] || ROLES.view;
+    return (
+        <span className={`role-badge role-${role}`}>
+            {icon} {label}
+        </span>
+    );
+}
+
+/* ─── ACCESS DENIED ──────────────────────────────────────────────────────── */
+function AccessDenied({
+    message = "Bạn không có quyền thực hiện thao tác này.",
+}) {
+    return (
+        <div className="access-denied">
+            <div className="access-denied-icon">🔒</div>
+            <div
+                style={{
+                    fontWeight: 700,
+                    fontSize: 15,
+                    color: "var(--text)",
+                    marginBottom: 4,
+                }}
+            >
+                Không có quyền truy cập
+            </div>
+            <div>{message}</div>
         </div>
     );
 }
@@ -636,61 +616,50 @@ function Pagination({ total, page, perPage, onChange }) {
                 {total}
             </Mono>
             <div style={{ display: "flex", gap: 4 }}>
-                <button
-                    onClick={() => onChange(Math.max(1, page - 1))}
-                    disabled={page === 1}
-                    style={{
-                        padding: "5px 10px",
-                        borderRadius: 5,
-                        border: "1px solid var(--border2)",
-                        background: "var(--surface)",
-                        color: "var(--muted)",
-                        cursor: page === 1 ? "not-allowed" : "pointer",
-                        fontSize: 12,
-                        opacity: page === 1 ? 0.4 : 1,
-                    }}
-                >
-                    ‹
-                </button>
-                {pages.map((p) => (
+                {[
+                    {
+                        label: "‹",
+                        p: Math.max(1, page - 1),
+                        disabled: page === 1,
+                    },
+                    ...pages.map((p) => ({
+                        label: p,
+                        p,
+                        disabled: false,
+                        active: p === page,
+                    })),
+                    {
+                        label: "›",
+                        p: Math.min(totalPages, page + 1),
+                        disabled: page === totalPages,
+                    },
+                ].map((btn, i) => (
                     <button
-                        key={p}
-                        onClick={() => onChange(p)}
+                        key={i}
+                        onClick={() => !btn.disabled && onChange(btn.p)}
+                        disabled={btn.disabled}
                         style={{
                             padding: "5px 10px",
-                            borderRadius: 5,
-                            border:
-                                p === page
-                                    ? "1px solid var(--accent)"
-                                    : "1px solid var(--border2)",
-                            background:
-                                p === page ? "var(--accent)" : "var(--surface)",
-                            color: p === page ? "#fff" : "var(--muted)",
-                            cursor: "pointer",
+                            borderRadius: 7,
+                            border: btn.active
+                                ? "1px solid var(--accent)"
+                                : "1px solid var(--border2)",
+                            background: btn.active
+                                ? "var(--accent)"
+                                : "var(--surface)",
+                            backdropFilter: "blur(6px)",
+                            color: btn.active ? "#fff" : "var(--muted)",
+                            cursor: btn.disabled ? "not-allowed" : "pointer",
                             fontSize: 12,
                             fontFamily: "var(--mono)",
-                            fontWeight: p === page ? 700 : 400,
+                            fontWeight: btn.active ? 700 : 400,
+                            opacity: btn.disabled ? 0.4 : 1,
+                            transition: "all .12s",
                         }}
                     >
-                        {p}
+                        {btn.label}
                     </button>
                 ))}
-                <button
-                    onClick={() => onChange(Math.min(totalPages, page + 1))}
-                    disabled={page === totalPages}
-                    style={{
-                        padding: "5px 10px",
-                        borderRadius: 5,
-                        border: "1px solid var(--border2)",
-                        background: "var(--surface)",
-                        color: "var(--muted)",
-                        cursor: page === totalPages ? "not-allowed" : "pointer",
-                        fontSize: 12,
-                        opacity: page === totalPages ? 0.4 : 1,
-                    }}
-                >
-                    ›
-                </button>
             </div>
         </div>
     );
@@ -705,27 +674,26 @@ function Modal({ show, onClose, title, width = 520, children }) {
             style={{
                 position: "fixed",
                 inset: 0,
-                background: "rgba(0,0,0,.65)",
+                background: "rgba(0,0,0,.60)",
+                backdropFilter: "blur(8px)",
                 zIndex: 999,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                animation: "fadeIn .12s ease",
+                animation: "fadeIn .15s ease",
                 padding: 16,
             }}
         >
             <div
                 onClick={(e) => e.stopPropagation()}
+                className="glass"
                 style={{
-                    background: "var(--surface)",
-                    border: "1px solid var(--border2)",
-                    borderRadius: 12,
+                    borderRadius: 20,
                     width,
                     maxWidth: "95vw",
                     maxHeight: "90vh",
                     overflow: "auto",
-                    animation: "fadeUp .18s ease",
-                    boxShadow: "0 32px 80px rgba(0,0,0,.6)",
+                    animation: "fadeUp .2s ease",
                 }}
             >
                 <div
@@ -733,11 +701,11 @@ function Modal({ show, onClose, title, width = 520, children }) {
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
-                        padding: "18px 22px",
+                        padding: "20px 24px",
                         borderBottom: "1px solid var(--border)",
                     }}
                 >
-                    <span style={{ fontWeight: 600, fontSize: 15 }}>
+                    <span style={{ fontWeight: 700, fontSize: 15 }}>
                         {title}
                     </span>
                     <button
@@ -746,16 +714,23 @@ function Modal({ show, onClose, title, width = 520, children }) {
                             background: "none",
                             border: "none",
                             color: "var(--muted)",
-                            fontSize: 20,
+                            fontSize: 22,
                             cursor: "pointer",
                             lineHeight: 1,
                             padding: "0 4px",
+                            transition: "color .12s",
                         }}
+                        onMouseEnter={(e) =>
+                            (e.currentTarget.style.color = "var(--text)")
+                        }
+                        onMouseLeave={(e) =>
+                            (e.currentTarget.style.color = "var(--muted)")
+                        }
                     >
                         ×
                     </button>
                 </div>
-                <div style={{ padding: "22px" }}>{children}</div>
+                <div style={{ padding: "24px" }}>{children}</div>
             </div>
         </div>
     );
@@ -769,7 +744,8 @@ function ConfirmModal({ data, onClose }) {
             style={{
                 position: "fixed",
                 inset: 0,
-                background: "rgba(0,0,0,.72)",
+                background: "rgba(0,0,0,.70)",
+                backdropFilter: "blur(10px)",
                 zIndex: 2000,
                 display: "flex",
                 alignItems: "center",
@@ -779,28 +755,19 @@ function ConfirmModal({ data, onClose }) {
             }}
         >
             <div
+                className="glass"
                 style={{
-                    background: "#1a1b22",
-                    border: "1px solid var(--border2)",
-                    borderRadius: 12,
-                    width: 340,
+                    borderRadius: 20,
+                    width: 360,
                     maxWidth: "95vw",
-                    padding: "26px",
-                    boxShadow: "0 28px 70px rgba(0,0,0,.8)",
+                    padding: "28px 26px",
                     animation: "fadeUp .15s ease",
                 }}
             >
-                <div style={{ fontSize: 22, marginBottom: 12 }}>
+                <div style={{ fontSize: 26, marginBottom: 12 }}>
                     {data.icon || "⚠️"}
                 </div>
-                <div
-                    style={{
-                        fontWeight: 700,
-                        fontSize: 15,
-                        marginBottom: 7,
-                        color: "var(--text)",
-                    }}
-                >
+                <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 7 }}>
                     {data.title || "Thông báo"}
                 </div>
                 <div
@@ -847,39 +814,63 @@ function ConfirmModal({ data, onClose }) {
 }
 
 /* ─── PRINT ──────────────────────────────────────────────────────────────── */
+const esc = (s) =>
+    String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 function printReceipt(r) {
     const w = window.open("", "_blank");
     if (!w) return;
     w.document
-        .write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${r.id}</title>
-  <style>body{font-family:'Times New Roman',serif;max-width:700px;margin:40px auto;color:#111;font-size:14px;line-height:1.6}h1{text-align:center;font-size:22px;margin:0}.sub{text-align:center;color:#555;font-size:13px;margin:4px 0 24px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 32px;margin:16px 0;font-size:13px}.grid span{color:#666}table{width:100%;border-collapse:collapse;margin:20px 0}th,td{border:1px solid #ccc;padding:8px 12px;font-size:13px}th{background:#f5f5f5;font-weight:600;text-align:left}.sigs{display:grid;grid-template-columns:1fr 1fr;margin-top:48px;text-align:center;gap:20px}.sigs strong{display:block;margin-bottom:56px}@media print{.no-print{display:none}}.no-print{text-align:right;margin-bottom:16px}.no-print button{padding:6px 16px;cursor:pointer;border:1px solid #ccc;border-radius:4px}</style></head><body>
-  <div class="no-print"><button onclick="window.print()">🖨 In phiếu</button></div>
-  <p style="text-align:center;font-size:12px;margin-bottom:6px">ĐƠN VỊ TUYỂN SINH</p>
-  <h1>PHIẾU ${r.type === "xuat" ? "XUẤT" : "NHẬP"} VĂN PHÒNG PHẨM</h1>
-  <div class="sub">Số phiếu: <b>${r.id}</b> &nbsp;·&nbsp; Ngày: <b>${fmtDate(r.date)}</b></div>
-  <div class="grid"><div><span>Người giao:</span> <b>${r.sender}</b></div><div><span>Người nhận:</span> <b>${r.receiver}</b></div><div><span>Nơi giao:</span> <b>${r.from}</b></div><div><span>Nơi nhận:</span> <b>${r.to}</b></div>${r.note ? `<div style="grid-column:1/-1"><span>Ghi chú:</span> ${r.note}</div>` : ""}</div>
-  <table><thead><tr><th>#</th><th>Tên vật phẩm</th><th>Đơn vị</th><th>Số lượng</th></tr></thead><tbody>${r.items.map((it, i) => `<tr><td>${i + 1}</td><td>${it.name}</td><td style="text-align:center">${it.unit}</td><td style="text-align:center;font-weight:600">${it.qty}</td></tr>`).join("")}</tbody></table>
-  <div class="sigs"><div><strong>Người giao</strong><em>(Ký, ghi rõ họ tên)</em><br><br>${r.sender}</div><div><strong>Người nhận</strong><em>(Ký, ghi rõ họ tên)</em><br><br>${r.receiver}</div></div></body></html>`);
+        .write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(r.id)}</title>
+    <style>body{font-family:'Times New Roman',serif;max-width:700px;margin:40px auto;color:#111;font-size:14px;line-height:1.6}
+    h1{text-align:center;font-size:22px;margin:0}.sub{text-align:center;color:#555;font-size:13px;margin:4px 0 24px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 32px;margin:16px 0;font-size:13px}.grid span{color:#666}
+    table{width:100%;border-collapse:collapse;margin:20px 0}th,td{border:1px solid #ccc;padding:8px 12px;font-size:13px}
+    th{background:#f5f5f5;font-weight:600;text-align:left}
+    .sigs{display:grid;grid-template-columns:1fr 1fr;margin-top:48px;text-align:center;gap:20px}
+    .sigs strong{display:block;}.sigs em{display:block;margin-bottom:82px}
+    @media print{.no-print{display:none}}.no-print{text-align:right;margin-bottom:16px}
+    .no-print button{padding:6px 16px;cursor:pointer;border:1px solid #ccc;border-radius:4px}</style>
+    </head><body>
+    <div class="no-print"><button onclick="window.print()">🖨 In phiếu</button></div>
+    <p style="text-align:center;font-size:12px;font-weight:bold;margin-bottom:6px">ĐƠN VỊ TUYỂN SINH</p>
+    <h1>PHIẾU ${r.type === "xuat" ? "XUẤT" : "NHẬP"} VĂN PHÒNG PHẨM</h1>
+    <div class="sub">Số phiếu: <b>${esc(r.id)}</b> &nbsp;·&nbsp; Ngày: <b>${esc(fmtDate(r.date))}</b></div>
+    <div class="grid">
+      <div><span>Người giao:</span> <b>${esc(r.sender)}</b></div>
+      <div><span>Người nhận:</span> <b>${esc(r.receiver)}</b></div>
+      <div><span>Nơi giao:</span> <b>${esc(r.from)}</b></div>
+      <div><span>Nơi nhận:</span> <b>${esc(r.to)}</b></div>
+      ${r.note ? `<div style="grid-column:1/-1"><span>Ghi chú:</span> ${esc(r.note)}</div>` : ""}
+    </div>
+    <table><thead><tr><th>#</th><th>Tên vật phẩm</th><th style="text-align:center">Đơn vị</th><th style="text-align:center">Số lượng</th></tr></thead>
+    <tbody>${r.items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.name)}</td><td style="text-align:center">${esc(it.unit)}</td><td style="text-align:center;font-weight:600">${esc(it.qty)}</td></tr>`).join("")}</tbody></table>
+    <div class="sigs">
+      <div><strong>Người giao</strong><em>(Ký, ghi rõ họ tên)</em>${esc(r.sender)}</div>
+      <div><strong>Người nhận</strong><em>(Ký, ghi rõ họ tên)</em>${esc(r.receiver)}</div>
+    </div></body></html>`);
     w.document.close();
 }
 
 /* ─── LOGIN PAGE ─────────────────────────────────────────────────────────── */
-function LoginPage({ onLogin, theme, setTheme }) {
+function LoginPage({ onLogin, theme, setTheme, message }) {
     const [u, setU] = useState("");
     const [p, setP] = useState("");
-    const [err, setErr] = useState("");
+    const [err, setErr] = useState(message || "");
     const [show, setShow] = useState(false);
 
-    const doLogin = () => {
-        const acc = ACCOUNTS.find(
-            (a) => a.username === u.trim() && a.password === p,
-        );
-        if (!acc) {
-            setErr("Tên đăng nhập hoặc mật khẩu không đúng.");
-            return;
-        }
+    const [busy, setBusy] = useState(false);
+
+    const doLogin = async () => {
+        if (busy) return;
+        if (!u.trim() || !p) return setErr("Hãy nhập tên đăng nhập và mật khẩu.");
         setErr("");
-        onLogin(acc);
+        setBusy(true);
+        try {
+            onLogin((await api("/api/auth", "POST", { username: u, password: p })).user);
+        } catch (e) {
+            setErr(e.message);
+            setBusy(false);
+        }
     };
 
     return (
@@ -887,15 +878,24 @@ function LoginPage({ onLogin, theme, setTheme }) {
             <style>{G}</style>
             <div className="login-wrap">
                 <div className="login-card">
-                    <div style={{ textAlign: "center", marginBottom: 32 }}>
-                        <div style={{ fontSize: 36, marginBottom: 10 }}>🗄️</div>
+                    {/* Logo */}
+                    <div style={{ textAlign: "center", marginBottom: 36 }}>
+                        <div
+                            style={{
+                                fontSize: 44,
+                                marginBottom: 12,
+                                filter: "drop-shadow(0 4px 12px var(--accent-glow))",
+                            }}
+                        >
+                            🗄️
+                        </div>
                         <div
                             style={{
                                 fontFamily: "var(--mono)",
-                                fontSize: 11,
+                                fontSize: 10,
                                 color: "var(--muted)",
                                 textTransform: "uppercase",
-                                letterSpacing: 1,
+                                letterSpacing: 2,
                                 marginBottom: 6,
                             }}
                         >
@@ -904,8 +904,8 @@ function LoginPage({ onLogin, theme, setTheme }) {
                         <div
                             style={{
                                 fontWeight: 700,
-                                fontSize: 18,
-                                letterSpacing: -0.3,
+                                fontSize: 20,
+                                letterSpacing: -0.5,
                             }}
                         >
                             Kho Văn Phòng Phẩm
@@ -967,80 +967,32 @@ function LoginPage({ onLogin, theme, setTheme }) {
 
                     <Btn
                         onClick={doLogin}
+                        disabled={busy}
                         style={{
                             width: "100%",
                             justifyContent: "center",
-                            padding: "10px 16px",
+                            padding: "11px 16px",
                             fontSize: 13,
                             marginTop: 4,
+                            borderRadius: 12,
                         }}
                     >
-                        Đăng nhập
+                        {busy ? "Đang đăng nhập…" : "🔐 Đăng nhập"}
                     </Btn>
 
                     <div
                         style={{
-                            marginTop: 24,
-                            padding: "14px 16px",
-                            background: "var(--bg)",
-                            borderRadius: 8,
-                            border: "1px solid var(--border)",
+                            marginTop: 18,
+                            fontSize: 12,
+                            lineHeight: 1.6,
+                            color: "var(--muted)",
+                            textAlign: "center",
                         }}
                     >
-                        <div
-                            style={{
-                                fontSize: 10,
-                                fontFamily: "var(--mono)",
-                                color: "var(--muted)",
-                                marginBottom: 8,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.8,
-                            }}
-                        >
-                            Tài khoản demo
-                        </div>
-                        {ACCOUNTS.map((a) => (
-                            <div
-                                key={a.username}
-                                onClick={() => {
-                                    setU(a.username);
-                                    setP(a.password);
-                                }}
-                                style={{
-                                    cursor: "pointer",
-                                    fontSize: 12,
-                                    color: "var(--muted)",
-                                    padding: "3px 0",
-                                    display: "flex",
-                                    gap: 8,
-                                }}
-                            >
-                                <span
-                                    style={{
-                                        fontFamily: "var(--mono)",
-                                        color: "var(--accent)",
-                                    }}
-                                >
-                                    {a.username}
-                                </span>
-                                <span>/</span>
-                                <span>{a.password}</span>
-                                <span
-                                    style={{
-                                        marginLeft: "auto",
-                                        color:
-                                            a.role === "admin"
-                                                ? "var(--warn)"
-                                                : "var(--success)",
-                                    }}
-                                >
-                                    {a.role}
-                                </span>
-                            </div>
-                        ))}
+                        Dùng tài khoản UEH Admin Hub do quản trị viên cấp.
                     </div>
 
-                    <div style={{ textAlign: "right", marginTop: 16 }}>
+                    <div style={{ textAlign: "right", marginTop: 14 }}>
                         <Btn
                             v="subtle"
                             onClick={() =>
@@ -1058,13 +1010,14 @@ function LoginPage({ onLogin, theme, setTheme }) {
 }
 
 /* ─── PRODUCTS TAB ───────────────────────────────────────────────────────── */
-function ProductsTab({ products, setProducts, pushConfirm }) {
+function ProductsTab({ products, act, pushConfirm, user }) {
     const [search, setSearch] = useState("");
     const [cat, setCat] = useState("Tất cả");
     const [modal, setModal] = useState(false);
-    const [editId, setEditId] = useState(null);
+    const [editing, setEditing] = useState(null); // sản phẩm lúc mở form, null là thêm mới
+    const [busy, setBusy] = useState(false);
     const [page, setPage] = useState(1);
-    const PER_PAGE = 10;
+    const PER_PAGE = 14;
     const blank = {
         name: "",
         unit: "",
@@ -1082,19 +1035,16 @@ function ProductsTab({ products, setProducts, pushConfirm }) {
             p.name.toLowerCase().includes(search.toLowerCase()),
     );
     const paged = list.slice((page - 1) * PER_PAGE, page * PER_PAGE);
-
-    useEffect(() => {
-        setPage(1);
-    }, [search, cat]);
+    useEffect(() => setPage(1), [search, cat]);
 
     const openAdd = () => {
-        setEditId(null);
+        setEditing(null);
         setF(blank);
         setErr("");
         setModal(true);
     };
     const openEdit = (p) => {
-        setEditId(p.id);
+        setEditing(p);
         setF({
             name: p.name,
             unit: p.unit,
@@ -1114,38 +1064,26 @@ function ProductsTab({ products, setProducts, pushConfirm }) {
             message: `Bạn có chắc muốn xóa "${p.name}"? Thao tác này không thể hoàn tác.`,
             okLabel: "Xóa",
             onCancel: () => {},
-            onOk: () => setProducts((ps) => ps.filter((x) => x.id !== p.id)),
+            onOk: () =>
+                act({ action: "deleteProduct", id: p.id }, true).catch(() => {}),
         });
-    const save = () => {
+    const save = async () => {
         if (!f.name.trim()) return setErr("Vui lòng nhập tên sản phẩm.");
         if (!f.unit.trim()) return setErr("Vui lòng nhập đơn vị tính.");
         setErr("");
-        if (editId)
-            setProducts((ps) =>
-                ps.map((p) =>
-                    p.id === editId
-                        ? {
-                              ...p,
-                              ...f,
-                              stock: +f.stock,
-                              min: +f.min,
-                              price: +f.price,
-                          }
-                        : p,
-                ),
-            );
-        else
-            setProducts((ps) => [
-                ...ps,
-                {
-                    id: Date.now(),
-                    ...f,
-                    stock: +f.stock,
-                    min: +f.min,
-                    price: +f.price,
-                },
-            ]);
-        setModal(false);
+        setBusy(true);
+        try {
+            await act({
+                action: "saveProduct",
+                base: editing,
+                product: { ...f, stock: +f.stock, min: +f.min, price: +f.price },
+            });
+            setModal(false);
+        } catch (e) {
+            setErr(e.message);
+        } finally {
+            setBusy(false);
+        }
     };
 
     return (
@@ -1163,7 +1101,7 @@ function ProductsTab({ products, setProducts, pushConfirm }) {
                 <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Tìm kiếm sản phẩm..."
+                    placeholder="🔍 Tìm kiếm sản phẩm..."
                     style={{ ...iSt, flex: 1, minWidth: 140 }}
                 />
                 <select
@@ -1175,24 +1113,31 @@ function ProductsTab({ products, setProducts, pushConfirm }) {
                         <option key={c}>{c}</option>
                     ))}
                 </select>
-                <Btn
-                    style={{ padding: "9px 16px", fontSize: 13 }}
-                    onClick={openAdd}
-                >
-                    ＋ Thêm
-                </Btn>
+                {can.manageProducts(user) && (
+                    <Btn
+                        style={{ padding: "9px 16px", fontSize: 13 }}
+                        onClick={openAdd}
+                    >
+                        ＋ Thêm
+                    </Btn>
+                )}
             </div>
 
             <div
+                className="glass-surface"
                 style={{
-                    background: "var(--surface)",
-                    border: "1px solid var(--border)",
-                    borderRadius: 10,
-                    overflow: "hidden",
+                    borderRadius: 14,
+                    overflowX: "auto",
+                    WebkitOverflowScrolling: "touch",
                 }}
-                className="table-scroll"
             >
-                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <table
+                    style={{
+                        width: "100%",
+                        borderCollapse: "collapse",
+                        minWidth: 620,
+                    }}
+                >
                     <THead
                         cols={[
                             "Sản phẩm",
@@ -1201,7 +1146,7 @@ function ProductsTab({ products, setProducts, pushConfirm }) {
                             "Tồn kho",
                             "Tối thiểu",
                             "Tổng kho đầu kỳ",
-                            "",
+                            "Chức năng",
                         ]}
                     />
                     <tbody>
@@ -1229,7 +1174,7 @@ function ProductsTab({ products, setProducts, pushConfirm }) {
                                 }}
                                 onMouseEnter={(e) =>
                                     (e.currentTarget.style.background =
-                                        "rgba(0,0,0,.03)")
+                                        "rgba(255,255,255,0.05)")
                                 }
                                 onMouseLeave={(e) =>
                                     (e.currentTarget.style.background =
@@ -1272,27 +1217,35 @@ function ProductsTab({ products, setProducts, pushConfirm }) {
                                 </td>
                                 <td style={{ padding: "12px 14px" }}>
                                     <div style={{ display: "flex", gap: 6 }}>
-                                        <Btn
-                                            v="subtle"
-                                            onClick={() => openEdit(p)}
-                                            style={{
-                                                padding: "5px 11px",
-                                                fontSize: 11,
-                                            }}
-                                        >
-                                            Sửa
-                                        </Btn>
-                                        <Btn
-                                            v="ghost"
-                                            onClick={() => del(p)}
-                                            style={{
-                                                padding: "5px 11px",
-                                                fontSize: 11,
-                                                color: "var(--danger)",
-                                            }}
-                                        >
-                                            Xóa
-                                        </Btn>
+                                        {can.manageProducts(user) ? (
+                                            <>
+                                                <Btn
+                                                    v="subtle"
+                                                    onClick={() => openEdit(p)}
+                                                    style={{
+                                                        padding: "5px 11px",
+                                                        fontSize: 11,
+                                                    }}
+                                                >
+                                                    Sửa
+                                                </Btn>
+                                                {can.deleteProduct(user) && (
+                                                    <Btn
+                                                        v="ghost"
+                                                        onClick={() => del(p)}
+                                                        style={{
+                                                            padding: "5px 11px",
+                                                            fontSize: 11,
+                                                            color: "var(--danger)",
+                                                        }}
+                                                    >
+                                                        Xóa
+                                                    </Btn>
+                                                )}
+                                            </>
+                                        ) : (
+                                            <Pill c="accent">👁 Chỉ xem</Pill>
+                                        )}
                                     </div>
                                 </td>
                             </tr>
@@ -1310,99 +1263,66 @@ function ProductsTab({ products, setProducts, pushConfirm }) {
             <Modal
                 show={modal}
                 onClose={() => setModal(false)}
-                title={editId ? "Chỉnh sửa sản phẩm" : "Thêm sản phẩm mới"}
+                title={editing ? "Chỉnh sửa sản phẩm" : "Thêm sản phẩm mới"}
             >
-                <div
-                    style={{
-                        display: "grid",
-                        gridTemplateColumns: "1fr 1fr",
-                        gap: "0 16px",
-                    }}
-                >
-                    <div style={{ gridColumn: "1/-1" }}>
-                        <Field label="Tên sản phẩm *">
+                {!can.manageProducts(user) ? (
+                    <AccessDenied />
+                ) : (
+                    <div
+                        style={{
+                            display: "grid",
+                            gridTemplateColumns: "1fr 1fr",
+                            gap: "0 16px",
+                        }}
+                    >
+                        <div style={{ gridColumn: "1/-1" }}>
+                            <Field label="Tên sản phẩm *">
+                                <input
+                                    value={f.name}
+                                    onChange={(e) =>
+                                        setF((x) => ({
+                                            ...x,
+                                            name: e.target.value,
+                                        }))
+                                    }
+                                    style={iSt}
+                                    placeholder="VD: Brochure"
+                                    autoFocus
+                                />
+                            </Field>
+                        </div>
+                        <Field label="Đơn vị *">
                             <input
-                                value={f.name}
+                                value={f.unit}
                                 onChange={(e) =>
                                     setF((x) => ({
                                         ...x,
-                                        name: e.target.value,
+                                        unit: e.target.value,
                                     }))
                                 }
                                 style={iSt}
-                                placeholder="VD: Brochure"
-                                autoFocus
+                                placeholder="Bút, Túi, Tờ..."
                             />
                         </Field>
-                    </div>
-                    <Field label="Đơn vị *">
-                        <input
-                            value={f.unit}
-                            onChange={(e) =>
-                                setF((x) => ({ ...x, unit: e.target.value }))
-                            }
-                            style={iSt}
-                            placeholder="Bút, Túi, Tờ..."
-                        />
-                    </Field>
-                    <Field label="Danh mục">
-                        <select
-                            value={f.cat}
-                            onChange={(e) =>
-                                setF((x) => ({ ...x, cat: e.target.value }))
-                            }
-                            style={iSt}
-                        >
-                            {CATS.filter((c) => c !== "Tất cả").map((c) => (
-                                <option key={c}>{c}</option>
-                            ))}
-                        </select>
-                    </Field>
-                    <Field label="Tồn kho">
-                        <input
-                            type="text"
-                            value={
-                                f.stock
-                                    ? Number(f.stock).toLocaleString("vi-VN")
-                                    : ""
-                            }
-                            onChange={(e) => {
-                                const raw = e.target.value.replace(/\./g, "");
-                                if (!/^\d*$/.test(raw)) return;
-
-                                setF((x) => ({ ...x, stock: raw }));
-                            }}
-                            style={iSt}
-                            min="0"
-                            placeholder="Nhập số lượng..."
-                        />
-                    </Field>
-                    <Field label="Tồn tối thiểu">
-                        <input
-                            type="text"
-                            value={
-                                f.min
-                                    ? Number(f.min).toLocaleString("vi-VN")
-                                    : ""
-                            }
-                            onChange={(e) => {
-                                const raw = e.target.value.replace(/\./g, "");
-                                if (!/^\d*$/.test(raw)) return;
-
-                                setF((x) => ({ ...x, min: raw }));
-                            }}
-                            style={iSt}
-                            min="0"
-                            placeholder="Nhập số lượng..."
-                        />
-                    </Field>
-                    <div style={{ gridColumn: "1/-1" }}>
-                        <Field label="Tổng kho đầu kỳ">
+                        <Field label="Danh mục">
+                            <select
+                                value={f.cat}
+                                onChange={(e) =>
+                                    setF((x) => ({ ...x, cat: e.target.value }))
+                                }
+                                style={iSt}
+                            >
+                                {CATS.filter((c) => c !== "Tất cả").map((c) => (
+                                    <option key={c}>{c}</option>
+                                ))}
+                            </select>
+                        </Field>
+                        <Field label="Tồn kho">
                             <input
                                 type="text"
                                 value={
-                                    f.price
-                                        ? Number(f.price).toLocaleString(
+                                    f.stock
+                                        ? Number(f.stock).toLocaleString(
                                               "vi-VN",
                                           )
                                         : ""
@@ -1413,39 +1333,87 @@ function ProductsTab({ products, setProducts, pushConfirm }) {
                                         "",
                                     );
                                     if (!/^\d*$/.test(raw)) return;
-
-                                    setF((x) => ({ ...x, price: raw }));
+                                    setF((x) => ({ ...x, stock: raw }));
                                 }}
                                 style={iSt}
-                                min="0"
                                 placeholder="Nhập số lượng..."
                             />
                         </Field>
+                        <Field label="Tồn tối thiểu">
+                            <input
+                                type="text"
+                                value={
+                                    f.min
+                                        ? Number(f.min).toLocaleString("vi-VN")
+                                        : ""
+                                }
+                                onChange={(e) => {
+                                    const raw = e.target.value.replace(
+                                        /\./g,
+                                        "",
+                                    );
+                                    if (!/^\d*$/.test(raw)) return;
+                                    setF((x) => ({ ...x, min: raw }));
+                                }}
+                                style={iSt}
+                                placeholder="Nhập số lượng..."
+                            />
+                        </Field>
+                        <div style={{ gridColumn: "1/-1" }}>
+                            <Field label="Tổng kho đầu kỳ">
+                                <input
+                                    type="text"
+                                    value={
+                                        f.price
+                                            ? Number(f.price).toLocaleString(
+                                                  "vi-VN",
+                                              )
+                                            : ""
+                                    }
+                                    onChange={(e) => {
+                                        const raw = e.target.value.replace(
+                                            /\./g,
+                                            "",
+                                        );
+                                        if (!/^\d*$/.test(raw)) return;
+                                        setF((x) => ({ ...x, price: raw }));
+                                    }}
+                                    style={iSt}
+                                    placeholder="Nhập số lượng..."
+                                />
+                            </Field>
+                        </div>
+                        <ErrBox msg={err} />
+                        <div
+                            style={{
+                                gridColumn: "1/-1",
+                                display: "flex",
+                                justifyContent: "flex-end",
+                                gap: 8,
+                                marginTop: 4,
+                            }}
+                        >
+                            <Btn v="ghost" onClick={() => setModal(false)}>
+                                Hủy
+                            </Btn>
+                            <Btn onClick={save} disabled={busy}>
+                                {busy
+                                    ? "Đang lưu…"
+                                    : editing
+                                      ? "Lưu thay đổi"
+                                      : "Thêm sản phẩm"}
+                            </Btn>
+                        </div>
                     </div>
-                </div>
-                <ErrBox msg={err} />
-                <div
-                    style={{
-                        display: "flex",
-                        justifyContent: "flex-end",
-                        gap: 8,
-                        marginTop: 4,
-                    }}
-                >
-                    <Btn v="ghost" onClick={() => setModal(false)}>
-                        Hủy
-                    </Btn>
-                    <Btn onClick={save}>
-                        {editId ? "Lưu thay đổi" : "Thêm sản phẩm"}
-                    </Btn>
-                </div>
+                )}
             </Modal>
         </div>
     );
 }
 
 /* ─── INVENTORY TAB ──────────────────────────────────────────────────────── */
-function InventoryTab({ products, setProducts }) {
+function InventoryTab({ products, act, user }) {
+    const [busy, setBusy] = useState(false);
     const [adj, setAdj] = useState(null);
     const [qty, setQty] = useState("");
     const [type, setType] = useState("add");
@@ -1454,22 +1422,21 @@ function InventoryTab({ products, setProducts }) {
     const PER_PAGE = 10;
     const lowList = products.filter((p) => p.stock <= p.min);
 
-    const doAdj = () => {
+    const doAdj = async () => {
+        if (busy) return;
         const n = parseInt(qty);
         if (!n || n <= 0) return setErr("Vui lòng nhập số lượng lớn hơn 0.");
         setErr("");
-        setProducts((ps) =>
-            ps.map((p) => {
-                if (p.id !== adj.id) return p;
-                return {
-                    ...p,
-                    stock:
-                        type === "add" ? p.stock + n : Math.max(0, p.stock - n),
-                };
-            }),
-        );
-        setAdj(null);
-        setQty("");
+        setBusy(true);
+        try {
+            await act({ action: "adjust", id: adj.id, qty: type === "add" ? n : -n });
+            setAdj(null);
+            setQty("");
+        } catch (e) {
+            setErr(e.message);
+        } finally {
+            setBusy(false);
+        }
     };
 
     const paged = products.slice((page - 1) * PER_PAGE, page * PER_PAGE);
@@ -1486,40 +1453,33 @@ function InventoryTab({ products, setProducts }) {
                 className="stat-grid"
             >
                 <StatCard
-                    icon="◈"
+                    icon="📦"
                     label="Tổng sản phẩm"
                     value={products.length}
                 />
                 <StatCard
-                    icon="◎"
+                    icon="📊"
                     label="Tổng tồn kho"
-                    value={products.reduce((a, p) => a + p.stock, 0)}
+                    value={fmtVND(products.reduce((a, p) => a + p.stock, 0))}
                     color="var(--success)"
                 />
                 <StatCard
-                    icon="◉"
-                    label="Sắp hết hàng"
+                    icon="⚠️"
+                    label="Sắp || Hết hàng"
                     value={lowList.length}
                     color={
                         lowList.length > 0 ? "var(--danger)" : "var(--muted)"
                     }
                 />
-                {/* <StatCard
-                    icon="◆"
-                    label="Giá trị tồn kho"
-                    value={fmtVND(
-                        products.reduce((a, p) => a + p.stock * p.price, 0),
-                    )}
-                    color="var(--warn)"
-                /> */}
             </div>
 
             {lowList.length > 0 && (
                 <div
                     style={{
-                        background: "#F6F4E8",
-                        border: "1px solid #f0a44a33",
-                        borderRadius: 8,
+                        background: "rgba(245,164,48,0.10)",
+                        border: "1px solid rgba(245,164,48,0.30)",
+                        backdropFilter: "blur(8px)",
+                        borderRadius: 12,
                         padding: "12px 16px",
                         marginBottom: 18,
                         display: "flex",
@@ -1527,7 +1487,7 @@ function InventoryTab({ products, setProducts }) {
                         alignItems: "center",
                     }}
                 >
-                    <span style={{ color: "var(--warn)", fontSize: 14 }}>
+                    <span style={{ color: "var(--warn)", fontSize: 18 }}>
                         ⚠
                     </span>
                     <div>
@@ -1538,9 +1498,9 @@ function InventoryTab({ products, setProducts }) {
                                 fontSize: 12,
                             }}
                         >
-                            Cảnh báo tồn kho thấp:{" "}
+                            Cảnh báo tồn kho thấp/hết:{" "}
                         </span>
-                        <span style={{ fontSize: 12, color: "#92631a" }}>
+                        <span style={{ fontSize: 12, color: "var(--muted)" }}>
                             {lowList.map((p) => p.name).join(", ")}
                         </span>
                     </div>
@@ -1548,15 +1508,16 @@ function InventoryTab({ products, setProducts }) {
             )}
 
             <div
-                style={{
-                    background: "var(--surface)",
-                    border: "1px solid var(--border)",
-                    borderRadius: 10,
-                    overflow: "hidden",
-                }}
-                className="table-scroll"
+                className="glass-surface"
+                style={{ borderRadius: 14, overflowX: "auto" }}
             >
-                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <table
+                    style={{
+                        width: "100%",
+                        borderCollapse: "collapse",
+                        minWidth: 560,
+                    }}
+                >
                     <THead
                         cols={[
                             "Sản phẩm",
@@ -1564,7 +1525,7 @@ function InventoryTab({ products, setProducts }) {
                             "Tồn kho",
                             "Tối thiểu",
                             "Trạng thái",
-                            "",
+                            "Chức năng",
                         ]}
                     />
                     <tbody>
@@ -1576,7 +1537,7 @@ function InventoryTab({ products, setProducts }) {
                                     style={{
                                         borderBottom: "1px solid var(--border)",
                                         background: low
-                                            ? "rgba(225,2,2,.07)"
+                                            ? "rgba(240,86,86,0.06)"
                                             : "transparent",
                                     }}
                                 >
@@ -1609,44 +1570,64 @@ function InventoryTab({ products, setProducts }) {
                                         <Mono>{p.min}</Mono>
                                     </td>
                                     <td style={{ padding: "12px 14px" }}>
-                                        <Pill c={low ? "danger" : "success"}>
-                                            {low ? "Sắp hết" : "Đủ hàng"}
+                                        <Pill
+                                            c={
+                                                p.stock === 0
+                                                    ? "danger"
+                                                    : low
+                                                      ? "warn"
+                                                      : "success"
+                                            }
+                                        >
+                                            {p.stock === 0
+                                                ? "Hết hàng"
+                                                : low
+                                                  ? "Sắp hết"
+                                                  : "Đủ hàng"}
                                         </Pill>
                                     </td>
                                     <td style={{ padding: "12px 14px" }}>
                                         <div
                                             style={{ display: "flex", gap: 6 }}
                                         >
-                                            <Btn
-                                                v="success"
-                                                onClick={() => {
-                                                    setAdj(p);
-                                                    setType("add");
-                                                    setQty("");
-                                                    setErr("");
-                                                }}
-                                                style={{
-                                                    padding: "5px 10px",
-                                                    fontSize: 11,
-                                                }}
-                                            >
-                                                ↓ Nhập
-                                            </Btn>
-                                            <Btn
-                                                v="warn"
-                                                onClick={() => {
-                                                    setAdj(p);
-                                                    setType("sub");
-                                                    setQty("");
-                                                    setErr("");
-                                                }}
-                                                style={{
-                                                    padding: "5px 10px",
-                                                    fontSize: 11,
-                                                }}
-                                            >
-                                                ↑ Xuất
-                                            </Btn>
+                                            {can.adjustStock(user) ? (
+                                                <>
+                                                    <Btn
+                                                        v="success"
+                                                        onClick={() => {
+                                                            setAdj(p);
+                                                            setType("add");
+                                                            setQty("");
+                                                            setErr("");
+                                                        }}
+                                                        style={{
+                                                            padding: "5px 10px",
+                                                            fontSize: 11,
+                                                        }}
+                                                    >
+                                                        ↓ Nhập
+                                                    </Btn>
+                                                    <Btn
+                                                        v="warn"
+                                                        onClick={() => {
+                                                            setAdj(p);
+                                                            setType("sub");
+                                                            setQty("");
+                                                            setErr("");
+                                                        }}
+                                                        style={{
+                                                            padding: "5px 10px",
+                                                            fontSize: 11,
+                                                        }}
+                                                    >
+                                                        ↑ Xuất
+                                                    </Btn>
+                                                </>
+                                            ) : (
+                                                <Pill c="accent">
+                                                    🔒 Chỉ xem
+                                                </Pill>
+                                            )}
                                         </div>
                                     </td>
                                 </tr>
@@ -1668,78 +1649,87 @@ function InventoryTab({ products, setProducts }) {
                 title={adj ? `Điều chỉnh: ${adj.name}` : ""}
                 width={400}
             >
-                {adj && (
-                    <>
-                        <div
-                            style={{
-                                display: "flex",
-                                gap: 8,
-                                marginBottom: 14,
-                            }}
-                        >
-                            {["add", "sub"].map((t) => (
-                                <Btn
-                                    key={t}
-                                    v={
-                                        type === t
-                                            ? t === "add"
-                                                ? "success"
-                                                : "warn"
-                                            : "ghost"
-                                    }
-                                    onClick={() => setType(t)}
-                                    style={{
-                                        flex: 1,
-                                        justifyContent: "center",
-                                    }}
-                                >
-                                    {t === "add" ? "↓ Nhập kho" : "↑ Xuất kho"}
-                                </Btn>
-                            ))}
-                        </div>
-                        <Field label="Số lượng">
-                            <input
-                                type="text"
-                                value={
-                                    qty
-                                        ? Number(qty).toLocaleString("vi-VN")
-                                        : ""
-                                }
-                                onChange={(e) => {
-                                    const raw = e.target.value.replace(
-                                        /\./g,
-                                        "",
-                                    );
-                                    if (!/^\d*$/.test(raw)) return;
-
-                                    setQty(raw);
+                {adj && !can.adjustStock(user) ? (
+                    <AccessDenied />
+                ) : (
+                    adj && (
+                        <>
+                            <div
+                                style={{
+                                    display: "flex",
+                                    gap: 8,
+                                    marginBottom: 14,
                                 }}
-                                style={iSt}
-                                min="1"
-                                autoFocus
-                                placeholder="Nhập số lượng..."
-                                onKeyDown={(e) => e.key === "Enter" && doAdj()}
-                            />
-                        </Field>
-                        <ErrBox msg={err} />
-                        <div
-                            style={{
-                                display: "flex",
-                                justifyContent: "flex-end",
-                                gap: 8,
-                            }}
-                        >
-                            <Btn v="ghost" onClick={() => setAdj(null)}>
-                                Hủy
-                            </Btn>
-                            <Btn
-                                v={type === "add" ? "success" : "warn"}
-                                onClick={doAdj}
                             >
-                                {type === "add" ? "Nhập kho" : "Xuất kho"}
-                            </Btn>
-                        </div>
-                    </>
+                                {["add", "sub"].map((t) => (
+                                    <Btn
+                                        key={t}
+                                        v={
+                                            type === t
+                                                ? t === "add"
+                                                    ? "success"
+                                                    : "warn"
+                                                : "ghost"
+                                        }
+                                        onClick={() => setType(t)}
+                                        style={{
+                                            flex: 1,
+                                            justifyContent: "center",
+                                        }}
+                                    >
+                                        {t === "add"
+                                            ? "↓ Nhập kho"
+                                            : "↑ Xuất kho"}
+                                    </Btn>
+                                ))}
+                            </div>
+                            <Field label="Số lượng">
+                                <input
+                                    type="text"
+                                    value={
+                                        qty
+                                            ? Number(qty).toLocaleString(
+                                                  "vi-VN",
+                                              )
+                                            : ""
+                                    }
+                                    onChange={(e) => {
+                                        const raw = e.target.value.replace(
+                                            /\./g,
+                                            "",
+                                        );
+                                        if (!/^\d*$/.test(raw)) return;
+                                        setQty(raw);
+                                    }}
+                                    style={iSt}
+                                    autoFocus
+                                    placeholder="Nhập số lượng..."
+                                    onKeyDown={(e) =>
+                                        e.key === "Enter" && doAdj()
+                                    }
+                                />
+                            </Field>
+                            <ErrBox msg={err} />
+                            <div
+                                style={{
+                                    display: "flex",
+                                    justifyContent: "flex-end",
+                                    gap: 8,
+                                }}
+                            >
+                                <Btn v="ghost" onClick={() => setAdj(null)}>
+                                    Hủy
+                                </Btn>
+                                <Btn
+                                    v={type === "add" ? "success" : "warn"}
+                                    onClick={doAdj}
+                                    disabled={busy}
+                                >
+                                    {type === "add" ? "Nhập kho" : "Xuất kho"}
+                                </Btn>
+                            </div>
+                        </>
+                    )
                 )}
             </Modal>
         </div>
@@ -1747,17 +1737,19 @@ function InventoryTab({ products, setProducts }) {
 }
 
 /* ─── RECEIPTS TAB ───────────────────────────────────────────────────────── */
-function ReceiptsTab({ products, setProducts, receipts, setReceipts }) {
+function ReceiptsTab({ products, receipts, act, user }) {
+    const [busy, setBusy] = useState(false);
     const [modal, setModal] = useState(false);
     const [viewR, setViewR] = useState(null);
+    const [deleteR, setDeleteR] = useState(null);
     const [page, setPage] = useState(1);
-    const PER_PAGE = 5;
+    const PER_PAGE = 10;
     const blank = {
         type: "xuat",
         date: new Date().toISOString().slice(0, 10),
         sender: "",
         receiver: "",
-        from: "Kho Vật Tư – P. Hành Chính",
+        from: "Ban Đào tạo",
         to: "",
         note: "",
         items: [],
@@ -1791,27 +1783,34 @@ function ReceiptsTab({ products, setProducts, receipts, setReceipts }) {
     const delItem = (pid) =>
         setF((x) => ({ ...x, items: x.items.filter((i) => i.pid !== pid) }));
 
-    const save = () => {
+    const save = async () => {
         if (!f.sender.trim() || !f.receiver.trim())
             return setErr("Vui lòng nhập đầy đủ người giao và người nhận.");
         if (!f.from.trim() || !f.to.trim())
             return setErr("Vui lòng nhập đầy đủ địa chỉ giao và nhận.");
         if (!f.items.length) return setErr("Chưa có sản phẩm nào trong phiếu.");
         setErr("");
-        const r = { ...f, id: padId(receipts.length + 1) };
-        setReceipts((rs) => [r, ...rs]);
-        setProducts((ps) =>
-            ps.map((p) => {
-                const it = f.items.find((i) => i.pid === p.id);
-                if (!it) return p;
-                return {
-                    ...p,
-                    stock:
-                        f.type === "xuat" ? p.stock - it.qty : p.stock + it.qty,
-                };
-            }),
-        );
-        setModal(false);
+        setBusy(true);
+        try {
+            await act({ action: "addReceipt", receipt: f });
+            setModal(false);
+        } catch (e) {
+            setErr(e.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const confirmDelete = async (r) => {
+        setBusy(true);
+        try {
+            await act({ action: "deleteReceipt", receipt: r }, true);
+        } catch {
+            // act đã hiện thông báo
+        }
+        setBusy(false);
+        setDeleteR(null);
+        setViewR(null);
     };
 
     const paged = receipts.slice((page - 1) * PER_PAGE, page * PER_PAGE);
@@ -1825,29 +1824,43 @@ function ReceiptsTab({ products, setProducts, receipts, setReceipts }) {
                     marginBottom: 16,
                 }}
             >
-                <Btn
-                    onClick={() => {
-                        setF(blank);
-                        setIF({ pid: "", qty: "" });
-                        setErr("");
-                        setIErr("");
-                        setModal(true);
-                    }}
-                >
-                    ＋ Tạo phiếu
-                </Btn>
+                {can.createReceipt(user) ? (
+                    <Btn
+                        onClick={() => {
+                            setF(blank);
+                            setIF({ pid: "", qty: "" });
+                            setErr("");
+                            setIErr("");
+                            setModal(true);
+                        }}
+                    >
+                        ＋ Tạo phiếu
+                    </Btn>
+                ) : (
+                    <div
+                        style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            fontSize: 12,
+                            color: "var(--muted)",
+                        }}
+                    >
+                        <RoleBadge role={user.role} />{" "}
+                        <span>Chế độ chỉ xem</span>
+                    </div>
+                )}
             </div>
 
             {receipts.length === 0 && (
                 <div
+                    className="glass"
                     style={{
                         textAlign: "center",
                         padding: 60,
-                        color: "var(--muted)",
-                        background: "var(--surface)",
-                        borderRadius: 10,
-                        border: "1px solid var(--border)",
+                        borderRadius: 14,
                         fontSize: 13,
+                        color: "var(--muted)",
                     }}
                 >
                     Chưa có phiếu giao nhận nào
@@ -1858,21 +1871,19 @@ function ReceiptsTab({ products, setProducts, receipts, setReceipts }) {
                 {paged.map((r) => (
                     <div
                         key={r.id}
+                        className="glass"
                         style={{
-                            background: "var(--surface)",
-                            border: "1px solid var(--border)",
-                            borderRadius: 10,
+                            borderRadius: 14,
                             padding: "16px 20px",
-                            transition: "border-color .15s",
+                            transition: "transform .2s, box-shadow .2s",
                         }}
-                        onMouseEnter={(e) =>
-                            (e.currentTarget.style.borderColor =
-                                "var(--border2)")
-                        }
-                        onMouseLeave={(e) =>
-                            (e.currentTarget.style.borderColor =
-                                "var(--border)")
-                        }
+                        onMouseEnter={(e) => {
+                            e.currentTarget.style.transform =
+                                "translateY(-2px)";
+                        }}
+                        onMouseLeave={(e) => {
+                            e.currentTarget.style.transform = "translateY(0)";
+                        }}
                     >
                         <div
                             style={{
@@ -1914,9 +1925,7 @@ function ReceiptsTab({ products, setProducts, receipts, setReceipts }) {
                                             ? "Xuất kho"
                                             : "Nhập kho"}
                                     </Pill>
-                                    <Mono color="var(--muted)">
-                                        {fmtDate(r.date)}
-                                    </Mono>
+                                    <Mono>{fmtDate(r.date)}</Mono>
                                 </div>
                                 <div
                                     style={{
@@ -1964,12 +1973,14 @@ function ReceiptsTab({ products, setProducts, receipts, setReceipts }) {
                                         <span
                                             key={it.pid}
                                             style={{
-                                                background: "var(--bg)",
+                                                background:
+                                                    "rgba(255,255,255,0.08)",
                                                 border: "1px solid var(--border2)",
-                                                borderRadius: 5,
+                                                borderRadius: 6,
                                                 padding: "2px 9px",
                                                 fontSize: 11,
                                                 fontFamily: "var(--mono)",
+                                                backdropFilter: "blur(4px)",
                                             }}
                                         >
                                             {it.name} ×{" "}
@@ -1979,11 +1990,23 @@ function ReceiptsTab({ products, setProducts, receipts, setReceipts }) {
                                         </span>
                                     ))}
                                 </div>
+                                {r.note && (
+                                    <div
+                                        style={{
+                                            fontSize: 11,
+                                            color: "var(--muted)",
+                                            marginTop: 6,
+                                            fontStyle: "italic",
+                                        }}
+                                    >
+                                        💬 {r.note}
+                                    </div>
+                                )}
                             </div>
                             <div
                                 style={{
                                     display: "flex",
-                                    gap: 8,
+                                    gap: 6,
                                     flexShrink: 0,
                                 }}
                             >
@@ -1991,22 +2014,35 @@ function ReceiptsTab({ products, setProducts, receipts, setReceipts }) {
                                     v="subtle"
                                     onClick={() => setViewR(r)}
                                     style={{
-                                        padding: "6px 12px",
+                                        padding: "5px 12px",
                                         fontSize: 11,
                                     }}
                                 >
-                                    Xem
+                                    👁 Xem
                                 </Btn>
                                 <Btn
                                     v="ghost"
                                     onClick={() => printReceipt(r)}
                                     style={{
-                                        padding: "6px 12px",
+                                        padding: "5px 12px",
                                         fontSize: 11,
                                     }}
                                 >
                                     🖨 In
                                 </Btn>
+                                {can.deleteReceipt(user) && (
+                                    <Btn
+                                        v="ghost"
+                                        onClick={() => setDeleteR(r)}
+                                        style={{
+                                            padding: "5px 12px",
+                                            fontSize: 11,
+                                            color: "var(--danger)",
+                                        }}
+                                    >
+                                        Xóa
+                                    </Btn>
+                                )}
                             </div>
                         </div>
                     </div>
@@ -2023,7 +2059,7 @@ function ReceiptsTab({ products, setProducts, receipts, setReceipts }) {
             <Modal
                 show={!!viewR}
                 onClose={() => setViewR(null)}
-                title={viewR ? `Phiếu ${viewR.id}` : ""}
+                title={viewR ? `Chi tiết phiếu ${viewR?.id}` : ""}
                 width={560}
             >
                 {viewR && (
@@ -2032,146 +2068,117 @@ function ReceiptsTab({ products, setProducts, receipts, setReceipts }) {
                             style={{
                                 display: "grid",
                                 gridTemplateColumns: "1fr 1fr",
-                                gap: "8px 20px",
-                                fontSize: 13,
+                                gap: "6px 20px",
                                 marginBottom: 16,
+                                fontSize: 13,
                             }}
                         >
-                            <div style={{ color: "var(--muted)" }}>
-                                Loại:{" "}
-                                <span
-                                    style={{
-                                        color: "var(--text)",
-                                        fontWeight: 600,
-                                    }}
-                                >
-                                    {viewR.type === "xuat"
+                            {[
+                                [
+                                    "Loại phiếu",
+                                    viewR.type === "xuat"
                                         ? "Xuất kho"
-                                        : "Nhập kho"}
-                                </span>
-                            </div>
-                            <div style={{ color: "var(--muted)" }}>
-                                Ngày:{" "}
-                                <span
-                                    style={{
-                                        color: "var(--text)",
-                                        fontFamily: "var(--mono)",
-                                        fontWeight: 600,
-                                    }}
-                                >
-                                    {fmtDate(viewR.date)}
-                                </span>
-                            </div>
-                            <div style={{ color: "var(--muted)" }}>
-                                Người giao:{" "}
-                                <span
-                                    style={{
-                                        color: "var(--text)",
-                                        fontWeight: 600,
-                                    }}
-                                >
-                                    {viewR.sender}
-                                </span>
-                            </div>
-                            <div style={{ color: "var(--muted)" }}>
-                                Người nhận:{" "}
-                                <span
-                                    style={{
-                                        color: "var(--text)",
-                                        fontWeight: 600,
-                                    }}
-                                >
-                                    {viewR.receiver}
-                                </span>
-                            </div>
-                            <div
-                                style={{
-                                    gridColumn: "1/-1",
-                                    color: "var(--muted)",
-                                }}
-                            >
-                                Từ:{" "}
-                                <span style={{ color: "var(--text)" }}>
-                                    {viewR.from}
-                                </span>
-                            </div>
-                            <div
-                                style={{
-                                    gridColumn: "1/-1",
-                                    color: "var(--muted)",
-                                }}
-                            >
-                                Đến:{" "}
-                                <span style={{ color: "var(--text)" }}>
-                                    {viewR.to}
-                                </span>
-                            </div>
+                                        : "Nhập kho",
+                                ],
+                                ["Ngày", fmtDate(viewR.date)],
+                                ["Người giao", viewR.sender],
+                                ["Người nhận", viewR.receiver],
+                                ["Nơi giao", viewR.from],
+                                ["Nơi nhận", viewR.to],
+                            ].map(([k, v]) => (
+                                <div key={k}>
+                                    <span
+                                        style={{
+                                            color: "var(--muted)",
+                                            fontSize: 11,
+                                        }}
+                                    >
+                                        {k}:
+                                    </span>{" "}
+                                    <strong>{v}</strong>
+                                </div>
+                            ))}
                             {viewR.note && (
-                                <div
-                                    style={{
-                                        gridColumn: "1/-1",
-                                        color: "var(--muted)",
-                                    }}
-                                >
-                                    Ghi chú:{" "}
-                                    <span style={{ color: "var(--text)" }}>
-                                        {viewR.note}
-                                    </span>
+                                <div style={{ gridColumn: "1/-1" }}>
+                                    <span
+                                        style={{
+                                            color: "var(--muted)",
+                                            fontSize: 11,
+                                        }}
+                                    >
+                                        Ghi chú:
+                                    </span>{" "}
+                                    {viewR.note}
                                 </div>
                             )}
                         </div>
-                        <table
-                            style={{
-                                width: "100%",
-                                borderCollapse: "collapse",
-                            }}
+                        <div
+                            className="glass-surface"
+                            style={{ borderRadius: 10, overflow: "hidden" }}
                         >
-                            <THead cols={["Sản phẩm", "Đơn vị", "Số lượng"]} />
-                            <tbody>
-                                {viewR.items.map((it) => (
-                                    <tr
-                                        key={it.pid}
-                                        style={{
-                                            borderBottom:
-                                                "1px solid var(--border)",
-                                        }}
-                                    >
-                                        <td
+                            <table
+                                style={{
+                                    width: "100%",
+                                    borderCollapse: "collapse",
+                                }}
+                            >
+                                <THead
+                                    cols={["Sản phẩm", "Đơn vị", "Số lượng"]}
+                                />
+                                <tbody>
+                                    {viewR.items.map((it) => (
+                                        <tr
+                                            key={it.pid}
                                             style={{
-                                                padding: "10px 14px",
-                                                fontSize: 13,
+                                                borderBottom:
+                                                    "1px solid var(--border)",
                                             }}
                                         >
-                                            {it.name}
-                                        </td>
-                                        <td style={{ padding: "10px 14px" }}>
-                                            <Mono>{it.unit}</Mono>
-                                        </td>
-                                        <td
-                                            style={{
-                                                padding: "10px 14px",
-                                                fontFamily: "var(--mono)",
-                                                fontWeight: 700,
-                                            }}
-                                        >
-                                            {Number(it.qty).toLocaleString(
-                                                "vi-VN",
-                                            )}
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
+                                            <td
+                                                style={{ padding: "10px 14px" }}
+                                            >
+                                                {it.name}
+                                            </td>
+                                            <td
+                                                style={{ padding: "10px 14px" }}
+                                            >
+                                                <Mono>{it.unit}</Mono>
+                                            </td>
+                                            <td
+                                                style={{
+                                                    padding: "10px 14px",
+                                                    fontFamily: "var(--mono)",
+                                                    fontWeight: 700,
+                                                }}
+                                            >
+                                                {Number(it.qty).toLocaleString(
+                                                    "vi-VN",
+                                                )}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
                         <div
                             style={{
-                                display: "flex",
-                                justifyContent: "flex-end",
                                 marginTop: 16,
+                                display: "flex",
+                                gap: 8,
+                                justifyContent: "flex-end",
                             }}
                         >
                             <Btn v="ghost" onClick={() => printReceipt(viewR)}>
                                 🖨 In phiếu
                             </Btn>
+                            {can.deleteReceipt(user) && (
+                                <Btn
+                                    v="danger"
+                                    onClick={() => setDeleteR(viewR)}
+                                >
+                                    🗑 Xóa phiếu
+                                </Btn>
+                            )}
                         </div>
                     </div>
                 )}
@@ -2181,245 +2188,365 @@ function ReceiptsTab({ products, setProducts, receipts, setReceipts }) {
             <Modal
                 show={modal}
                 onClose={() => setModal(false)}
-                title="Tạo phiếu giao nhận"
+                title="Tạo phiếu giao nhận mới"
                 width={600}
             >
-                <div
-                    style={{
-                        display: "grid",
-                        gridTemplateColumns: "1fr 1fr",
-                        gap: "0 16px",
-                    }}
-                >
-                    <div style={{ gridColumn: "1/-1" }}>
-                        <Field label="Loại phiếu">
-                            <div style={{ display: "flex", gap: 8 }}>
-                                {["xuat", "nhap"].map((t) => (
-                                    <Btn
-                                        key={t}
-                                        v={
-                                            f.type === t
-                                                ? t === "xuat"
-                                                    ? "danger"
-                                                    : "success"
-                                                : "ghost"
-                                        }
-                                        onClick={() =>
-                                            setF((x) => ({ ...x, type: t }))
-                                        }
-                                        style={{
-                                            flex: 1,
-                                            justifyContent: "center",
-                                        }}
-                                    >
-                                        {t === "xuat"
-                                            ? "↑ Xuất kho"
-                                            : "↓ Nhập kho"}
-                                    </Btn>
-                                ))}
-                            </div>
-                        </Field>
-                    </div>
-                    <Field label="Ngày">
-                        <input
-                            type="date"
-                            value={f.date}
-                            onChange={(e) =>
-                                setF((x) => ({ ...x, date: e.target.value }))
-                            }
-                            style={iSt}
-                        />
-                    </Field>
-                    <div />
-                    <Field label="Người giao *">
-                        <input
-                            value={f.sender}
-                            onChange={(e) =>
-                                setF((x) => ({ ...x, sender: e.target.value }))
-                            }
-                            style={iSt}
-                            placeholder="Họ tên người giao"
-                        />
-                    </Field>
-                    <Field label="Người nhận *">
-                        <input
-                            value={f.receiver}
-                            onChange={(e) =>
-                                setF((x) => ({
-                                    ...x,
-                                    receiver: e.target.value,
-                                }))
-                            }
-                            style={iSt}
-                            placeholder="Họ tên người nhận"
-                        />
-                    </Field>
-                    <div style={{ gridColumn: "1/-1" }}>
-                        <Field label="Nơi giao *">
-                            <input
-                                value={f.from}
-                                onChange={(e) =>
-                                    setF((x) => ({
-                                        ...x,
-                                        from: e.target.value,
-                                    }))
-                                }
-                                style={iSt}
-                            />
-                        </Field>
-                    </div>
-                    <div style={{ gridColumn: "1/-1" }}>
-                        <Field label="Nơi nhận *">
-                            <input
-                                value={f.to}
-                                onChange={(e) =>
-                                    setF((x) => ({ ...x, to: e.target.value }))
-                                }
-                                style={iSt}
-                                placeholder="Phòng ban nhận hàng"
-                            />
-                        </Field>
-                    </div>
-                    <div style={{ gridColumn: "1/-1" }}>
-                        <Field label="Ghi chú">
-                            <textarea
-                                value={f.note}
-                                onChange={(e) =>
-                                    setF((x) => ({
-                                        ...x,
-                                        note: e.target.value,
-                                    }))
-                                }
-                                style={{
-                                    ...iSt,
-                                    resize: "vertical",
-                                    minHeight: 60,
-                                }}
-                            />
-                        </Field>
-                    </div>
-                </div>
-
-                <div
-                    style={{
-                        borderTop: "1px solid var(--border)",
-                        paddingTop: 14,
-                        marginTop: 6,
-                    }}
-                >
-                    <Label>Thêm sản phẩm vào phiếu</Label>
-                    <div
-                        style={{
-                            display: "flex",
-                            gap: 8,
-                            marginBottom: 8,
-                            flexWrap: "wrap",
-                        }}
-                    >
-                        <select
-                            value={iF.pid}
-                            onChange={(e) =>
-                                setIF((x) => ({ ...x, pid: e.target.value }))
-                            }
-                            style={{ ...iSt, flex: 2, minWidth: 140 }}
-                        >
-                            <option value="">-- Chọn sản phẩm --</option>
-                            {products.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                    {p.name} (còn:{" "}
-                                    {Number(p.stock).toLocaleString("vi-VN")}{" "}
-                                    {p.unit})
-                                </option>
-                            ))}
-                        </select>
-                        <input
-                            type="text"
-                            value={
-                                iF.qty
-                                    ? Number(iF.qty).toLocaleString("vi-VN")
-                                    : ""
-                            }
-                            onChange={(e) => {
-                                const raw = e.target.value.replace(/\./g, "");
-                                if (!/^\d*$/.test(raw)) return;
-
-                                setIF((x) => ({ ...x, qty: raw }));
-                            }}
-                            style={{ ...iSt, width: 100 }}
-                            min="1"
-                            placeholder="SL"
-                        />
-                        <Btn v="subtle" onClick={addItem}>
-                            Thêm
-                        </Btn>
-                    </div>
-                    <ErrBox msg={iErr} />
-                    {f.items.length > 0 && (
+                {!can.createReceipt(user) ? (
+                    <AccessDenied message="Bạn không có quyền tạo phiếu giao nhận." />
+                ) : (
+                    <>
                         <div
                             style={{
-                                background: "var(--bg)",
-                                borderRadius: 8,
-                                padding: "10px 14px",
+                                display: "grid",
+                                gridTemplateColumns: "1fr 1fr",
+                                gap: "0 16px",
                             }}
                         >
-                            {f.items.map((it) => (
-                                <div
-                                    key={it.pid}
-                                    style={{
-                                        display: "flex",
-                                        justifyContent: "space-between",
-                                        alignItems: "center",
-                                        padding: "5px 0",
-                                        borderBottom: "1px solid var(--border)",
-                                        fontSize: 13,
-                                    }}
-                                >
-                                    <span>{it.name}</span>
-                                    <div
-                                        style={{
-                                            display: "flex",
-                                            alignItems: "center",
-                                            gap: 10,
-                                        }}
-                                    >
-                                        <Mono>
-                                            {it.qty} {it.unit}
-                                        </Mono>
-                                        <button
-                                            onClick={() => delItem(it.pid)}
+                            <Field label="Loại phiếu">
+                                <div style={{ display: "flex", gap: 8 }}>
+                                    {["xuat", "nhap"].map((t) => (
+                                        <Btn
+                                            key={t}
+                                            v={
+                                                f.type === t
+                                                    ? t === "xuat"
+                                                        ? "danger"
+                                                        : "success"
+                                                    : "ghost"
+                                            }
+                                            onClick={() =>
+                                                setF((x) => ({ ...x, type: t }))
+                                            }
                                             style={{
-                                                background: "none",
-                                                border: "none",
-                                                color: "var(--danger)",
-                                                cursor: "pointer",
-                                                fontSize: 14,
-                                                lineHeight: 1,
+                                                flex: 1,
+                                                justifyContent: "center",
                                             }}
                                         >
-                                            ×
-                                        </button>
-                                    </div>
+                                            {t === "xuat"
+                                                ? "↑ Xuất kho"
+                                                : "↓ Nhập kho"}
+                                        </Btn>
+                                    ))}
+                                </div>
+                            </Field>
+                            <Field label="Ngày">
+                                <input
+                                    type="date"
+                                    value={f.date}
+                                    onChange={(e) =>
+                                        setF((x) => ({
+                                            ...x,
+                                            date: e.target.value,
+                                        }))
+                                    }
+                                    style={iSt}
+                                />
+                            </Field>
+                            
+                            <Field label="Người giao *">
+                                <input
+                                    value={f.sender}
+                                    onChange={(e) =>
+                                        setF((x) => ({
+                                            ...x,
+                                            sender: e.target.value,
+                                        }))
+                                    }
+                                    style={iSt}
+                                    placeholder="Họ tên người giao"
+                                />
+                            </Field>
+                            <Field label="Người nhận *">
+                                <input
+                                    value={f.receiver}
+                                    onChange={(e) =>
+                                        setF((x) => ({
+                                            ...x,
+                                            receiver: e.target.value,
+                                        }))
+                                    }
+                                    style={iSt}
+                                    placeholder="Họ tên người nhận"
+                                />
+                            </Field>
+                            <div style={{ gridColumn: "1/-1" }}>
+                                <Field label="Nơi giao *">
+                                    <input
+                                        value={f.from}
+                                        onChange={(e) =>
+                                            setF((x) => ({
+                                                ...x,
+                                                from: e.target.value,
+                                            }))
+                                        }
+                                        style={iSt}
+                                    />
+                                </Field>
+                            </div>
+                            <div style={{ gridColumn: "1/-1" }}>
+                                <Field label="Nơi nhận *">
+                                    <input
+                                        value={f.to}
+                                        onChange={(e) =>
+                                            setF((x) => ({
+                                                ...x,
+                                                to: e.target.value,
+                                            }))
+                                        }
+                                        style={iSt}
+                                        placeholder="Điểm đến..."
+                                    />
+                                </Field>
+                            </div>
+                            <div style={{ gridColumn: "1/-1" }}>
+                                <Field label="Ghi chú">
+                                    <textarea
+                                        value={f.note}
+                                        onChange={(e) =>
+                                            setF((x) => ({
+                                                ...x,
+                                                note: e.target.value,
+                                            }))
+                                        }
+                                        style={{
+                                            ...iSt,
+                                            resize: "vertical",
+                                            minHeight: 60,
+                                        }}
+                                    />
+                                </Field>
+                            </div>
+                        </div>
+                        <div
+                            style={{
+                                borderTop: "1px solid var(--border)",
+                                paddingTop: 14,
+                                marginTop: 6,
+                            }}
+                        >
+                            <Label>Thêm sản phẩm vào phiếu</Label>
+                            <div
+                                style={{
+                                    display: "flex",
+                                    gap: 8,
+                                    marginBottom: 8,
+                                    flexWrap: "wrap",
+                                }}
+                            >
+                                <select
+                                    value={iF.pid}
+                                    onChange={(e) =>
+                                        setIF((x) => ({
+                                            ...x,
+                                            pid: e.target.value,
+                                        }))
+                                    }
+                                    style={{ ...iSt, flex: 2, minWidth: 140 }}
+                                >
+                                    <option value="">
+                                        -- Chọn sản phẩm --
+                                    </option>
+                                    {products.map((p) => (
+                                        <option key={p.id} value={p.id}>
+                                            {p.name} (còn:{" "}
+                                            {Number(p.stock).toLocaleString(
+                                                "vi-VN",
+                                            )}{" "}
+                                            {p.unit})
+                                        </option>
+                                    ))}
+                                </select>
+                                <input
+                                    type="text"
+                                    value={
+                                        iF.qty
+                                            ? Number(iF.qty).toLocaleString(
+                                                  "vi-VN",
+                                              )
+                                            : ""
+                                    }
+                                    onChange={(e) => {
+                                        const raw = e.target.value.replace(
+                                            /\./g,
+                                            "",
+                                        );
+                                        if (!/^\d*$/.test(raw)) return;
+                                        setIF((x) => ({ ...x, qty: raw }));
+                                    }}
+                                    style={{ ...iSt, width: 100 }}
+                                    placeholder="SL"
+                                />
+                                <Btn v="subtle" onClick={addItem}>
+                                    Thêm
+                                </Btn>
+                            </div>
+                            <ErrBox msg={iErr} />
+                            {f.items.length > 0 && (
+                                <div
+                                    style={{
+                                        background: "rgba(255,255,255,0.06)",
+                                        borderRadius: 10,
+                                        padding: "10px 14px",
+                                        backdropFilter: "blur(6px)",
+                                        border: "1px solid var(--border)",
+                                    }}
+                                >
+                                    {f.items.map((it) => (
+                                        <div
+                                            key={it.pid}
+                                            style={{
+                                                display: "flex",
+                                                justifyContent: "space-between",
+                                                alignItems: "center",
+                                                padding: "5px 0",
+                                                borderBottom:
+                                                    "1px solid var(--border)",
+                                                fontSize: 13,
+                                            }}
+                                        >
+                                            <span>{it.name}</span>
+                                            <div
+                                                style={{
+                                                    display: "flex",
+                                                    alignItems: "center",
+                                                    gap: 10,
+                                                }}
+                                            >
+                                                <Mono>
+                                                    {it.qty} {it.unit}
+                                                </Mono>
+                                                <button
+                                                    onClick={() =>
+                                                        delItem(it.pid)
+                                                    }
+                                                    style={{
+                                                        background: "none",
+                                                        border: "none",
+                                                        color: "var(--danger)",
+                                                        cursor: "pointer",
+                                                        fontSize: 16,
+                                                    }}
+                                                >
+                                                    ×
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                        <ErrBox msg={err} />
+                        <div
+                            style={{
+                                display: "flex",
+                                justifyContent: "flex-end",
+                                gap: 8,
+                                marginTop: 14,
+                            }}
+                        >
+                            <Btn v="ghost" onClick={() => setModal(false)}>
+                                Hủy
+                            </Btn>
+                            <Btn onClick={save} disabled={busy}>
+                                {busy ? "Đang lưu…" : "Lưu phiếu"}
+                            </Btn>
+                        </div>
+                    </>
+                )}
+            </Modal>
+
+            {/* Delete confirm */}
+            {deleteR && (
+                <div
+                    style={{
+                        position: "fixed",
+                        inset: 0,
+                        background: "rgba(0,0,0,.72)",
+                        backdropFilter: "blur(10px)",
+                        zIndex: 2000,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        animation: "fadeIn .1s ease",
+                        padding: 16,
+                    }}
+                >
+                    <div
+                        className="glass"
+                        style={{
+                            borderRadius: 20,
+                            width: 360,
+                            maxWidth: "95vw",
+                            padding: "28px 26px",
+                            animation: "fadeUp .15s ease",
+                        }}
+                    >
+                        <div style={{ fontSize: 26, marginBottom: 12 }}>🗑️</div>
+                        <div
+                            style={{
+                                fontWeight: 700,
+                                fontSize: 15,
+                                marginBottom: 8,
+                            }}
+                        >
+                            Xóa phiếu {deleteR.id}?
+                        </div>
+                        <div
+                            style={{
+                                fontSize: 13,
+                                color: "var(--muted)",
+                                marginBottom: 6,
+                                lineHeight: 1.6,
+                            }}
+                        >
+                            Hành động này sẽ xóa phiếu vĩnh viễn và{" "}
+                            <strong style={{ color: "var(--warn)" }}>
+                                hoàn tác tồn kho
+                            </strong>{" "}
+                            của tất cả sản phẩm trong phiếu.
+                        </div>
+                        <div
+                            style={{
+                                background: "rgba(255,255,255,0.06)",
+                                borderRadius: 8,
+                                padding: "10px 14px",
+                                fontSize: 12,
+                                fontFamily: "var(--mono)",
+                                color: "var(--muted)",
+                                marginBottom: 20,
+                            }}
+                        >
+                            {deleteR.items.map((it) => (
+                                <div key={it.pid}>
+                                    {deleteR.type === "xuat" ? "+" : "-"}
+                                    {Number(it.qty).toLocaleString(
+                                        "vi-VN",
+                                    )}{" "}
+                                    {it.unit} ← {it.name}
                                 </div>
                             ))}
                         </div>
-                    )}
+                        <div
+                            style={{
+                                display: "flex",
+                                justifyContent: "flex-end",
+                                gap: 8,
+                            }}
+                        >
+                            <Btn v="ghost" onClick={() => setDeleteR(null)}>
+                                Hủy
+                            </Btn>
+                            <Btn
+                                v="danger"
+                                onClick={() => confirmDelete(deleteR)}
+                                disabled={busy}
+                            >
+                                Xóa phiếu
+                            </Btn>
+                        </div>
+                    </div>
                 </div>
-
-                <ErrBox msg={err} />
-                <div
-                    style={{
-                        display: "flex",
-                        justifyContent: "flex-end",
-                        gap: 8,
-                        marginTop: 14,
-                    }}
-                >
-                    <Btn v="ghost" onClick={() => setModal(false)}>
-                        Hủy
-                    </Btn>
-                    <Btn onClick={save}>Lưu phiếu</Btn>
-                </div>
-            </Modal>
+            )}
         </div>
     );
 }
@@ -2427,7 +2554,7 @@ function ReceiptsTab({ products, setProducts, receipts, setReceipts }) {
 /* ─── HISTORY TAB ────────────────────────────────────────────────────────── */
 function HistoryTab({ receipts }) {
     const [page, setPage] = useState(1);
-    const PER_PAGE = 8;
+    const PER_PAGE = 10;
     const xuat = receipts.filter((r) => r.type === "xuat").length;
     const nhap = receipts.filter((r) => r.type === "nhap").length;
     const units = receipts.reduce(
@@ -2447,33 +2574,33 @@ function HistoryTab({ receipts }) {
                 }}
                 className="stat-grid"
             >
-                <StatCard icon="▣" label="Tổng phiếu" value={receipts.length} />
                 <StatCard
-                    icon="↑"
+                    icon="📋"
+                    label="Tổng phiếu"
+                    value={receipts.length}
+                />
+                <StatCard
+                    icon="🚚"
                     label="Phiếu xuất"
                     value={xuat}
                     color="var(--danger)"
                 />
                 <StatCard
-                    icon="↓"
+                    icon="🚛"
                     label="Phiếu nhập"
                     value={nhap}
                     color="var(--success)"
                 />
                 <StatCard
-                    icon="◈"
+                    icon="📦"
                     label="Tổng đơn vị"
                     value={Number(units).toLocaleString("vi-VN")}
                     color="var(--warn)"
                 />
             </div>
             <div
-                style={{
-                    background: "var(--surface)",
-                    border: "1px solid var(--border)",
-                    borderRadius: 10,
-                    overflow: "hidden",
-                }}
+                className="glass-surface"
+                style={{ borderRadius: 14, overflow: "hidden" }}
             >
                 <div
                     style={{
@@ -2517,11 +2644,11 @@ function HistoryTab({ receipts }) {
                             style={{
                                 width: 36,
                                 height: 36,
-                                borderRadius: 8,
+                                borderRadius: 10,
                                 background:
                                     r.type === "xuat"
-                                        ? "rgba(224,85,85,.12)"
-                                        : "rgba(62,207,142,.12)",
+                                        ? "rgba(240,86,86,.15)"
+                                        : "rgba(52,217,144,.15)",
                                 display: "flex",
                                 alignItems: "center",
                                 justifyContent: "center",
@@ -2611,8 +2738,8 @@ function DonutChart({ segments, size = 120 }) {
     const r = 40,
         cx = 50,
         cy = 50,
-        stroke = 18;
-    const circumference = 2 * Math.PI * r;
+        stroke = 18,
+        circumference = 2 * Math.PI * r;
     const arcs = segments.map((s) => {
         const pct = s.value / total;
         const arc = {
@@ -2699,13 +2826,11 @@ function BarChart({ items, colorFn }) {
 
 function ChartsTab({ products, receipts }) {
     const [chartTab, setChartTab] = useState("products");
-
-    // --- Products charts data ---
     const catColors = [
-        "#4f8ef7",
-        "#3ecf8e",
-        "#f0a44a",
-        "#e05555",
+        "#5b8fff",
+        "#34d990",
+        "#f5a430",
+        "#f05656",
         "#a855f7",
         "#ec4899",
     ];
@@ -2716,17 +2841,10 @@ function ChartsTab({ products, receipts }) {
             color: catColors[i % catColors.length],
         }))
         .filter((g) => g.value > 0);
-
     const stockItems = [...products]
         .sort((a, b) => b.stock - a.stock)
         .slice(0, 8)
         .map((p) => ({ label: p.name, value: p.stock }));
-    const valueItems = [...products]
-        .sort((a, b) => b.stock * b.price - a.stock * a.price)
-        .slice(0, 8)
-        .map((p) => ({ label: p.name, value: p.stock * p.price }));
-
-    // --- Receipt charts data ---
     const byMonth = {};
     receipts.forEach((r) => {
         const m = r.date ? r.date.slice(0, 7) : "unknown";
@@ -2734,15 +2852,6 @@ function ChartsTab({ products, receipts }) {
         byMonth[m][r.type]++;
     });
     const months = Object.keys(byMonth).sort();
-    const monthItems = months.map((m) => {
-        const [y, mo] = m.split("-");
-        return {
-            label: `T${mo}/${y}`,
-            nhap: byMonth[m].nhap,
-            xuat: byMonth[m].xuat,
-        };
-    });
-
     const productActivity = {};
     receipts.forEach((r) =>
         r.items.forEach((it) => {
@@ -2757,15 +2866,13 @@ function ChartsTab({ products, receipts }) {
 
     const Card = ({ title, children }) => (
         <div
+            className="glass"
             style={{
-                background: "var(--surface)",
-                border: "1px solid var(--border)",
-                borderRadius: 10,
+                borderRadius: 16,
                 padding: "20px 22px",
                 flex: 1,
                 minWidth: 0,
             }}
-            className="chart-box"
         >
             <div
                 style={{
@@ -2836,11 +2943,10 @@ function ChartsTab({ products, receipts }) {
                             ))}
                         </div>
                     </Card>
-
                     <Card title="Tồn kho theo sản phẩm (top 8)">
                         <BarChart
                             items={stockItems}
-                            colorFn={(item, i) => {
+                            colorFn={(item) => {
                                 const p = products.find(
                                     (x) => x.name === item.label,
                                 );
@@ -2860,26 +2966,6 @@ function ChartsTab({ products, receipts }) {
                             🔴 = dưới mức tối thiểu
                         </div>
                     </Card>
-
-                    {/* <Card title="Giá trị tồn kho (top 8)">
-                        <BarChart
-                            items={valueItems.map((i) => ({
-                                ...i,
-                                value: Math.round(i.value / 1000),
-                            }))}
-                            colorFn={() => "var(--warn)"}
-                        />
-                        <div
-                            style={{
-                                fontSize: 11,
-                                color: "var(--muted)",
-                                marginTop: 10,
-                                fontFamily: "var(--mono)",
-                            }}
-                        >
-                            Đơn vị: nghìn ₫
-                        </div>
-                    </Card> */}
                 </div>
             )}
 
@@ -2888,196 +2974,76 @@ function ChartsTab({ products, receipts }) {
                     style={{ display: "flex", gap: 16, flexWrap: "wrap" }}
                     className="chart-row"
                 >
-                    <Card title="Phiếu nhập/xuất theo tháng">
-                        {monthItems.length === 0 ? (
+                    <Card title="Hoạt động theo tháng">
+                        {months.length === 0 ? (
                             <div
-                                style={{
-                                    color: "var(--muted)",
-                                    fontSize: 13,
-                                    textAlign: "center",
-                                    padding: 30,
-                                }}
+                                style={{ color: "var(--muted)", fontSize: 13 }}
                             >
                                 Chưa có dữ liệu
                             </div>
                         ) : (
-                            <div className="bar-wrap">
-                                {monthItems.map((m, i) => (
-                                    <div key={i} style={{ marginBottom: 12 }}>
+                            months.map((m) => {
+                                const [y, mo] = m.split("-");
+                                const { nhap, xuat } = byMonth[m];
+                                const total = nhap + xuat;
+                                return (
+                                    <div key={m} style={{ marginBottom: 14 }}>
                                         <div
                                             style={{
                                                 fontSize: 11,
-                                                fontFamily: "var(--mono)",
                                                 color: "var(--muted)",
-                                                marginBottom: 4,
+                                                marginBottom: 6,
+                                                fontFamily: "var(--mono)",
                                             }}
                                         >
-                                            {m.label}
+                                            Tháng {mo}/{y}
                                         </div>
                                         <div
                                             style={{
                                                 display: "flex",
-                                                flexDirection: "column",
-                                                gap: 4,
+                                                gap: 8,
+                                                alignItems: "center",
                                             }}
                                         >
-                                            <div className="bar-row">
+                                            <div
+                                                style={{
+                                                    flex: 1,
+                                                    height: 10,
+                                                    background: "var(--border)",
+                                                    borderRadius: 5,
+                                                    overflow: "hidden",
+                                                }}
+                                            >
                                                 <div
                                                     style={{
-                                                        width: 40,
-                                                        fontSize: 10,
-                                                        color: "var(--danger)",
-                                                        fontFamily:
-                                                            "var(--mono)",
+                                                        width: `${(xuat / total) * 100}%`,
+                                                        height: "100%",
+                                                        background:
+                                                            "var(--danger)",
+                                                        borderRadius: 5,
                                                     }}
-                                                >
-                                                    Xuất
-                                                </div>
-                                                <div className="bar-track">
-                                                    <div
-                                                        className="bar-fill"
-                                                        style={{
-                                                            width: `${Math.min(100, m.xuat * 25)}%`,
-                                                            background:
-                                                                "var(--danger)",
-                                                        }}
-                                                    />
-                                                </div>
-                                                <div className="bar-val">
-                                                    {m.xuat}
-                                                </div>
+                                                />
                                             </div>
-                                            <div className="bar-row">
-                                                <div
-                                                    style={{
-                                                        width: 40,
-                                                        fontSize: 10,
-                                                        color: "var(--success)",
-                                                        fontFamily:
-                                                            "var(--mono)",
-                                                    }}
-                                                >
-                                                    Nhập
-                                                </div>
-                                                <div className="bar-track">
-                                                    <div
-                                                        className="bar-fill"
-                                                        style={{
-                                                            width: `${Math.min(100, m.nhap * 25)}%`,
-                                                            background:
-                                                                "var(--success)",
-                                                        }}
-                                                    />
-                                                </div>
-                                                <div className="bar-val">
-                                                    {m.nhap}
-                                                </div>
-                                            </div>
+                                            <Mono>
+                                                {xuat} xuất · {nhap} nhập
+                                            </Mono>
                                         </div>
                                     </div>
-                                ))}
-                            </div>
+                                );
+                            })
                         )}
                     </Card>
-
-                    <Card title="Tỉ lệ nhập/xuất">
-                        {receipts.length === 0 ? (
-                            <div
-                                style={{
-                                    color: "var(--muted)",
-                                    fontSize: 13,
-                                    textAlign: "center",
-                                    padding: 30,
-                                }}
-                            >
-                                Chưa có dữ liệu
-                            </div>
-                        ) : (
-                            <>
-                                <DonutChart
-                                    segments={[
-                                        {
-                                            label: "Xuất kho",
-                                            value: receipts.filter(
-                                                (r) => r.type === "xuat",
-                                            ).length,
-                                            color: "var(--danger)",
-                                        },
-                                        {
-                                            label: "Nhập kho",
-                                            value: receipts.filter(
-                                                (r) => r.type === "nhap",
-                                            ).length,
-                                            color: "var(--success)",
-                                        },
-                                    ]}
-                                    size={130}
-                                />
-                                <div
-                                    className="donut-legend"
-                                    style={{ marginTop: 16 }}
-                                >
-                                    <div className="legend-item">
-                                        <div
-                                            className="legend-dot"
-                                            style={{
-                                                background: "var(--danger)",
-                                            }}
-                                        />
-                                        <span style={{ flex: 1, fontSize: 12 }}>
-                                            Xuất kho
-                                        </span>
-                                        <Mono>
-                                            {
-                                                receipts.filter(
-                                                    (r) => r.type === "xuat",
-                                                ).length
-                                            }{" "}
-                                            phiếu
-                                        </Mono>
-                                    </div>
-                                    <div className="legend-item">
-                                        <div
-                                            className="legend-dot"
-                                            style={{
-                                                background: "var(--success)",
-                                            }}
-                                        />
-                                        <span style={{ flex: 1, fontSize: 12 }}>
-                                            Nhập kho
-                                        </span>
-                                        <Mono>
-                                            {
-                                                receipts.filter(
-                                                    (r) => r.type === "nhap",
-                                                ).length
-                                            }{" "}
-                                            phiếu
-                                        </Mono>
-                                    </div>
-                                </div>
-                            </>
-                        )}
-                    </Card>
-
-                    <Card title="Sản phẩm xuất/nhập nhiều nhất">
+                    <Card title="Sản phẩm giao dịch nhiều nhất">
                         {activityItems.length === 0 ? (
                             <div
-                                style={{
-                                    color: "var(--muted)",
-                                    fontSize: 13,
-                                    textAlign: "center",
-                                    padding: 30,
-                                }}
+                                style={{ color: "var(--muted)", fontSize: 13 }}
                             >
                                 Chưa có dữ liệu
                             </div>
                         ) : (
                             <BarChart
                                 items={activityItems}
-                                colorFn={(_, i) =>
-                                    catColors[i % catColors.length]
-                                }
+                                colorFn={() => "var(--accent)"}
                             />
                         )}
                         <div
@@ -3099,32 +3065,23 @@ function ChartsTab({ products, receipts }) {
 
 /* ─── NAV ─────────────────────────────────────────────────────────────────── */
 const NAV = [
-    { id: 0, icon: "▣", label: "Sản phẩm" },
-    { id: 1, icon: "◎", label: "Tồn kho" },
-    { id: 2, icon: "▤", label: "Giao nhận" },
-    { id: 3, icon: "◈", label: "Lịch sử" },
-    { id: 4, icon: "◉", label: "Biểu đồ" },
+    { id: 0, icon: "📦", label: "Sản phẩm" },
+    { id: 1, icon: "📊", label: "Tồn kho" },
+    { id: 2, icon: "📋", label: "Giao nhận" },
+    { id: 3, icon: "🕐", label: "Lịch sử" },
+    { id: 4, icon: "📈", label: "Biểu đồ" },
 ];
 
 /* ─── APP ─────────────────────────────────────────────────────────────────── */
 export default function App() {
     const [tab, setTab] = useState(0);
-    const [user, setUser] = useState(() => {
-        try {
-            const u = localStorage.getItem("vpp_user");
-            return u ? JSON.parse(u) : null;
-        } catch {
-            return null;
-        }
-    });
-    const [products, setProducts, productsLoaded] = useFirestore(
-        "vpp_products",
-        INIT_PRODUCTS,
-    );
-    const [receipts, setReceipts, receiptsLoaded] = useFirestore(
-        "vpp_receipts",
-        INIT_RECEIPTS,
-    );
+    const [user, setUser] = useState(undefined); // undefined: chưa biết, null: chưa đăng nhập
+    const [data, setData] = useState(null);
+    const [loadErr, setLoadErr] = useState("");
+    const [loginMsg, setLoginMsg] = useState("");
+    const [notice, setNotice] = useState("");
+    const seq = useRef(0); // kết quả tải cũ về sau một lần lưu thì bỏ qua
+    const saving = useRef(0);
     const [confirm, setConfirm] = useState(null);
     const [theme, setTheme] = useState(
         () => localStorage.getItem("theme") || "light",
@@ -3136,28 +3093,100 @@ export default function App() {
         localStorage.setItem("theme", theme);
     }, [theme]);
 
-    const handleLogin = (acc) => {
-        setUser(acc);
-        localStorage.setItem("vpp_user", JSON.stringify(acc));
-    };
-    const handleLogout = () => {
+    const signOut = useCallback((message = "") => {
+        seq.current++;
         setUser(null);
-        localStorage.removeItem("vpp_user");
+        setData(null);
+        setNotice("");
+        setLoginMsg(message);
+    }, []);
+    const apply = useCallback((d) => {
+        setUser(d.user);
+        setData({ products: d.products, receipts: d.receipts });
+        setLoadErr("");
+    }, []);
+    const refresh = useCallback(
+        async (first) => {
+            const n = ++seq.current;
+            try {
+                const d = await api("/api/store");
+                if (n === seq.current) apply(d);
+            } catch (e) {
+                if (n !== seq.current) return;
+                if (e.status === 401) signOut(first === true ? "" : e.message);
+                else setLoadErr(e.message);
+            }
+        },
+        [apply, signOut],
+    );
+    // Gửi một thay đổi lên máy chủ. Lỗi thì throw để form tự báo và giữ nguyên nội dung;
+    // thao tác không có form thì đặt showErr để báo ở đầu trang.
+    const act = async (body, showErr = false) => {
+        saving.current++;
+        seq.current++;
+        setNotice("");
+        try {
+            const d = await api("/api/store", "POST", body);
+            seq.current++;
+            apply(d);
+        } catch (e) {
+            if (e.status === 401) signOut(e.message);
+            else {
+                if (showErr) setNotice(e.message);
+                if (e.status === 409) refresh();
+            }
+            throw e;
+        } finally {
+            saving.current--;
+        }
     };
 
+    useEffect(() => {
+        refresh(true);
+    }, [refresh]);
+    // Lấy thay đổi của người khác: mỗi phút và khi quay lại trang
+    const signedIn = !!user;
+    useEffect(() => {
+        if (!signedIn) return;
+        const pull = () => {
+            if (!document.hidden && !saving.current) refresh();
+        };
+        const t = setInterval(pull, 60000);
+        document.addEventListener("visibilitychange", pull);
+        return () => {
+            clearInterval(t);
+            document.removeEventListener("visibilitychange", pull);
+        };
+    }, [signedIn, refresh]);
+
+    const handleLogin = (u) => {
+        setLoginMsg("");
+        setUser(u);
+        refresh();
+    };
+    const handleLogout = async () => {
+        try {
+            await api("/api/auth", "DELETE");
+            signOut();
+        } catch (e) {
+            setNotice(e.message);
+        }
+    };
+
+    const { products, receipts } = data || { products: [], receipts: [] };
     const lowCount = products.filter((p) => p.stock <= p.min).length;
 
-    if (!user)
+    if (user === null)
         return (
             <LoginPage
+                message={loginMsg}
                 onLogin={handleLogin}
                 theme={theme}
                 setTheme={setTheme}
             />
         );
 
-    const isLoading = !productsLoaded || !receiptsLoaded;
-    if (isLoading) {
+    if (!data) {
         return (
             <>
                 <style>{G}</style>
@@ -3172,21 +3201,49 @@ export default function App() {
                         color: "var(--muted)",
                         fontFamily: "var(--mono)",
                         fontSize: 13,
+                        position: "relative",
+                        zIndex: 1,
                     }}
                 >
-                    <div
-                        style={{
-                            width: 32,
-                            height: 32,
-                            border: "2px solid var(--border2)",
-                            borderTop: "2px solid var(--accent)",
-                            borderRadius: "50%",
-                            animation: "spin 0.8s linear infinite",
-                        }}
-                    />
-                    <span>
-                        Đang tải dữ liệu vui lòng chờ trong giây lát 💙💛💚
-                    </span>
+                    {loadErr ? (
+                        <>
+                            <span
+                                style={{
+                                    maxWidth: 420,
+                                    textAlign: "center",
+                                    lineHeight: 1.7,
+                                    padding: "0 20px",
+                                }}
+                            >
+                                {loadErr}
+                            </span>
+                            <Btn
+                                onClick={() => {
+                                    setLoadErr("");
+                                    refresh();
+                                }}
+                            >
+                                Thử lại
+                            </Btn>
+                        </>
+                    ) : (
+                        <>
+                            <div
+                                style={{
+                                    width: 36,
+                                    height: 36,
+                                    border: "3px solid var(--border2)",
+                                    borderTop: "3px solid var(--accent)",
+                                    borderRadius: "50%",
+                                    animation: "spin 0.8s linear infinite",
+                                    boxShadow: "0 0 20px var(--accent-glow)",
+                                }}
+                            />
+                            <span>
+                                Đang tải dữ liệu vui lòng chờ trong giây lát 💙💛💚
+                            </span>
+                        </>
+                    )}
                 </div>
             </>
         );
@@ -3194,14 +3251,9 @@ export default function App() {
 
     const tabSubtitle = {
         0: `${products.length} sản phẩm`,
-        1: `Tổng tồn: ${products.reduce((a, p) => a + p.stock, 0)} đơn vị`,
+        1: `Tổng tồn: ${Number(products.reduce((a, p) => a + p.stock, 0)).toLocaleString("vi-VN")} đơn vị`,
         2: `${receipts.length} phiếu giao nhận`,
-        3: `${Number(
-            receipts.reduce(
-                (a, r) => a + r.items.reduce((b, i) => b + i.qty, 0),
-                0,
-            ),
-        ).toLocaleString("vi-VN")} đơn vị đã giao/nhận`,
+        3: `${Number(receipts.reduce((a, r) => a + r.items.reduce((b, i) => b + i.qty, 0), 0)).toLocaleString("vi-VN")} đơn vị đã giao/nhận`,
         4: "Phân tích trực quan",
     };
 
@@ -3210,24 +3262,31 @@ export default function App() {
             <style>{G}</style>
             <ConfirmModal data={confirm} onClose={() => setConfirm(null)} />
 
-            {/* Mobile overlay */}
             <div
-                className={`mobile-overlay ${sidebarOpen ? "open" : ""}`}
-                onClick={() => setSidebarOpen(false)}
-            />
-
-            <div
-                style={{ display: "flex", height: "100vh", overflow: "hidden" }}
+                style={{
+                    display: "flex",
+                    height: "100vh",
+                    overflow: "hidden",
+                    position: "relative",
+                }}
             >
-                {/* Sidebar */}
+                {/* Overlay chặn main, click để đóng sidebar — phải nằm trong wrapper và TRƯỚC sidebar trong DOM */}
+                <div
+                    className={`mobile-overlay ${sidebarOpen ? "open" : ""}`}
+                    onClick={() => setSidebarOpen(false)}
+                />
+
+                {/* ── Sidebar ── */}
                 <div className={`sidebar ${sidebarOpen ? "open" : ""}`}>
+                    {/* Brand */}
                     <div style={{ padding: "4px 8px 24px" }}>
                         <div
                             style={{
                                 fontFamily: "var(--mono)",
-                                fontSize: 13,
+                                fontSize: 10,
                                 color: "var(--muted)",
                                 textTransform: "uppercase",
+                                letterSpacing: 1.5,
                                 marginBottom: 4,
                             }}
                         >
@@ -3236,13 +3295,16 @@ export default function App() {
                         <div
                             style={{
                                 fontWeight: 700,
-                                fontSize: 16,
+                                fontSize: 14,
                                 letterSpacing: -0.3,
+                                lineHeight: 1.3,
                             }}
                         >
                             Kho Văn Phòng Phẩm Tuyển Sinh
                         </div>
                     </div>
+
+                    {/* Nav */}
                     <nav style={{ flex: 1 }}>
                         {NAV.map((n) => {
                             const active = tab === n.id;
@@ -3258,11 +3320,11 @@ export default function App() {
                                         display: "flex",
                                         alignItems: "center",
                                         gap: 10,
-                                        padding: "9px 10px",
-                                        borderRadius: 7,
+                                        padding: "10px 12px",
+                                        borderRadius: 10,
                                         border: "none",
                                         background: active
-                                            ? "rgba(79,142,247,.12)"
+                                            ? "var(--nav-active-bg)"
                                             : "transparent",
                                         color: active
                                             ? "var(--accent)"
@@ -3271,16 +3333,20 @@ export default function App() {
                                         fontSize: 13,
                                         fontWeight: active ? 600 : 400,
                                         cursor: "pointer",
-                                        marginBottom: 2,
-                                        transition: "all .12s",
-                                        textAlign: "left",
+                                        marginBottom: 3,
+                                        transition: "all .15s",
+                                        backdropFilter: active
+                                            ? "blur(6px)"
+                                            : "none",
+                                        boxShadow: active
+                                            ? "inset 0 1px 0 rgba(255,255,255,0.10)"
+                                            : "none",
                                     }}
                                 >
                                     <span
                                         style={{
-                                            fontFamily: "var(--mono)",
-                                            fontSize: 14,
-                                            width: 16,
+                                            fontSize: 15,
+                                            width: 20,
                                             textAlign: "center",
                                         }}
                                     >
@@ -3297,6 +3363,8 @@ export default function App() {
                                                 padding: "1px 6px",
                                                 fontSize: 10,
                                                 fontWeight: 700,
+                                                boxShadow:
+                                                    "0 2px 8px var(--danger-glow)",
                                             }}
                                         >
                                             {lowCount}
@@ -3324,51 +3392,64 @@ export default function App() {
                         >
                             <div
                                 style={{
-                                    width: 28,
-                                    height: 28,
+                                    width: 32,
+                                    height: 32,
                                     borderRadius: "50%",
-                                    background: "var(--accent)",
+                                    background:
+                                        "linear-gradient(135deg, var(--accent), var(--success))",
                                     display: "flex",
                                     alignItems: "center",
                                     justifyContent: "center",
                                     color: "#fff",
-                                    fontSize: 12,
+                                    fontSize: 13,
                                     fontWeight: 700,
                                     flexShrink: 0,
+                                    boxShadow: "0 4px 10px var(--accent-glow)",
                                 }}
                             >
                                 {user.name.charAt(0)}
                             </div>
                             <div>
-                                <div style={{ fontSize: 12, fontWeight: 600 }}>
-                                    {user.name}
-                                </div>
                                 <div
                                     style={{
-                                        fontSize: 10,
-                                        color:
-                                            user.role === "admin"
-                                                ? "var(--warn)"
-                                                : "var(--success)",
-                                        fontFamily: "var(--mono)",
+                                        fontSize: 12,
+                                        fontWeight: 600,
+                                        marginBottom: 2,
                                     }}
                                 >
-                                    {user.role}
+                                    {user.name}
                                 </div>
+                                <RoleBadge role={user.role} />
                             </div>
                         </div>
                         <button
                             onClick={handleLogout}
                             style={{
                                 width: "100%",
-                                background: "none",
+                                background: "rgba(255,255,255,0.06)",
+                                backdropFilter: "blur(6px)",
                                 border: "1px solid var(--border2)",
-                                borderRadius: 6,
+                                borderRadius: 8,
                                 color: "var(--muted)",
                                 fontSize: 11,
-                                padding: "6px",
+                                padding: "7px",
                                 cursor: "pointer",
                                 fontFamily: "var(--sans)",
+                                transition: "all .12s",
+                            }}
+                            onMouseEnter={(e) => {
+                                e.currentTarget.style.background =
+                                    "rgba(240,86,86,0.12)";
+                                e.currentTarget.style.color = "var(--danger)";
+                                e.currentTarget.style.borderColor =
+                                    "rgba(240,86,86,0.30)";
+                            }}
+                            onMouseLeave={(e) => {
+                                e.currentTarget.style.background =
+                                    "rgba(255,255,255,0.06)";
+                                e.currentTarget.style.color = "var(--muted)";
+                                e.currentTarget.style.borderColor =
+                                    "var(--border2)";
                             }}
                         >
                             ⎋ Đăng xuất
@@ -3390,7 +3471,7 @@ export default function App() {
                     </div>
                 </div>
 
-                {/* Main */}
+                {/* ── Main ── */}
                 <div className="main-content">
                     {/* Top bar */}
                     <div
@@ -3440,39 +3521,98 @@ export default function App() {
                                 {tabSubtitle[tab]}
                             </div>
                         </div>
-                        <Btn
-                            v="subtle"
-                            onClick={() =>
-                                setTheme((t) =>
-                                    t === "light" ? "dark" : "light",
-                                )
-                            }
-                            style={{ fontSize: 11, padding: "6px 12px" }}
+                        <div
+                            style={{
+                                display: "flex",
+                                gap: 8,
+                                alignItems: "center",
+                            }}
                         >
-                            {theme === "light" ? "🌙 Dark" : "☀️ Light"}
-                        </Btn>
+                            {/* Permission info chip */}
+                            <div
+                                style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 6,
+                                    background: "var(--glass-bg)",
+                                    backdropFilter: "blur(8px)",
+                                    border: "1px solid var(--border)",
+                                    borderRadius: 20,
+                                    padding: "4px 10px",
+                                }}
+                            >
+                                <RoleBadge role={user.role} />
+                            </div>
+                            <Btn
+                                v="subtle"
+                                onClick={() =>
+                                    setTheme((t) =>
+                                        t === "light" ? "dark" : "light",
+                                    )
+                                }
+                                style={{ fontSize: 11, padding: "6px 12px" }}
+                            >
+                                {theme === "light" ? "🌙 Dark" : "☀️ Light"}
+                            </Btn>
+                        </div>
                     </div>
 
-                    <div key={tab} style={{ animation: "fadeUp .18s ease" }}>
+                    {(notice || loadErr) && (
+                        <div
+                            role="alert"
+                            style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 12,
+                                marginBottom: 16,
+                                padding: "10px 14px",
+                                borderRadius: 12,
+                                fontSize: 13,
+                                lineHeight: 1.6,
+                                color: "var(--danger)",
+                                background: "rgba(240,86,86,0.12)",
+                                border: "1px solid rgba(240,86,86,0.30)",
+                            }}
+                        >
+                            <span>
+                                {notice ||
+                                    `Chưa cập nhật được dữ liệu mới. ${loadErr}`}
+                            </span>
+                            {notice && (
+                                <Btn
+                                    v="ghost"
+                                    onClick={() => setNotice("")}
+                                    style={{ padding: "4px 10px", fontSize: 11 }}
+                                >
+                                    Đóng
+                                </Btn>
+                            )}
+                        </div>
+                    )}
+
+                    <div key={tab} style={{ animation: "fadeUp .2s ease" }}>
                         {tab === 0 && (
                             <ProductsTab
                                 products={products}
-                                setProducts={setProducts}
+                                act={act}
                                 pushConfirm={setConfirm}
+                                user={user}
                             />
                         )}
                         {tab === 1 && (
                             <InventoryTab
                                 products={products}
-                                setProducts={setProducts}
+                                act={act}
+                                user={user}
                             />
                         )}
                         {tab === 2 && (
                             <ReceiptsTab
                                 products={products}
-                                setProducts={setProducts}
                                 receipts={receipts}
-                                setReceipts={setReceipts}
+                                act={act}
+                                user={user}
                             />
                         )}
                         {tab === 3 && <HistoryTab receipts={receipts} />}
