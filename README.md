@@ -1,70 +1,29 @@
-# Getting Started with Create React App
+# Văn phòng phẩm tuyển sinh
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+Quản lý sản phẩm, tồn kho và phiếu giao nhận của Ban Đào tạo UEH.
 
-## Available Scripts
+- `src/App.js`: giao diện (React, Create React App)
+- `api/`: máy chủ (Vercel Functions). `store.js` đọc và lưu dữ liệu, `auth.js` và `hub-login.js` lo đăng nhập
+- Dữ liệu nằm ở Firestore của dự án `ueh-vpp-app`, trong `vpp_store/vpp_products` và `vpp_store/vpp_receipts`. Chỉ máy chủ được đọc và ghi
 
-In the project directory, you can run:
+## Đăng nhập và quyền
+Dùng tài khoản UEH Admin Hub: mở từ Hub thì vào thẳng, mở link thì nhập tên đăng nhập và mật khẩu của Hub. Đổi hoặc thu quyền trong Hub có hiệu lực sau tối đa 2 phút.
 
-### `npm start`
+| Quyền trong Hub | Được làm |
+|---|---|
+| Quản trị | Toàn quyền |
+| Được sửa | Thêm, sửa sản phẩm, chỉnh tồn kho, lập phiếu |
+| Chỉ xem | Chỉ xem |
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+## Cài đặt trên Vercel
+1. Firebase Console → dự án `ueh-vpp-app` → **Project settings → Service accounts → Generate new private key**. File tải về là chìa khóa vào toàn bộ dữ liệu: không gửi cho ai, không đưa lên GitHub.
+2. Vercel → **Add New → Project** → chọn repo này. Framework: **Create React App**.
+3. **Environment Variables**: thêm `FIREBASE_SERVICE_ACCOUNT`, dán toàn bộ nội dung file ở bước 1, rồi **Deploy**.
+4. Deploy xong thì xóa file đã tải về.
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+Không bắt buộc: `HUB_URL` (mặc định `https://admin-hub-sync.vercel.app`), `HUB_APP` (mã ứng dụng trong Hub, mặc định `van-phong-pham`).
 
-### `npm test`
+Luật trong `firestore.rules` chặn mọi truy cập trực tiếp từ trình duyệt. Đưa lên bằng `firebase deploy --only firestore:rules`, hoặc dán vào Firebase Console → **Firestore → Rules**.
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
-
-### `npm run build`
-
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
-
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
-
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
-
-### `npm run eject`
-
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
-
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
-
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
-
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+## Chạy trên máy
+`npx vercel dev` chạy cả giao diện và `api/`, cần `FIREBASE_SERVICE_ACCOUNT` trong file `.env` và Node 22 trở lên. `npm start` chỉ chạy giao diện.
